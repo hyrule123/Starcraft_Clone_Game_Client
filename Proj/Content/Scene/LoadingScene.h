@@ -5,6 +5,11 @@
 #include <thread>
 #include <atomic>
 
+namespace engine
+{
+    class Transform;
+}
+
 namespace sc
 {
     class LoadingScene :

@@ -3,9 +3,24 @@
 
 #include <Engine/Manager/SceneManager.h>
 
+#include <Engine/Manager/ResourceManager.h>
+#include <Engine/Manager/TimeManager.h>
+
+#include <Engine/Game/GameObject.h>
+#include <Engine/Game/Component/Camera.h>
+#include <Engine/Game/Component/SpriteRenderer.h>
+#include <Engine/Game/Component/Transform.h>
+
+#include <Engine/Resource/GPU/Material.h>
+#include <Engine/Resource/GPU/Buffer/Texture2DArray.h>
+
+#include <cmath>
+
 namespace sc
 {
-
+	// 메인 스레드 동작 확인용 이미지
+	engine::weak_handle_ptr<engine::Transform> image_transform_ = {};
+	float elapsed_time_ = {};
 
 	LoadingScene::LoadingScene(std::function<std::unique_ptr<engine::Scene>()> create_scene_func)
 		: Super(LoadingScene::kClassConcreteName)
@@ -37,6 +52,29 @@ namespace sc
 
 		CHECK_F(create_scene_func_ != nullptr, "LoadingScene: create_scene_func is null");
 
+		{
+			using namespace engine;
+
+			// Camera
+			GameObject* cam_obj = AddGameObject<GameObject>();
+			cam_obj->GetTransform()->SetLocalPosition(float3(0.0f, 0.0f, -10.0f));
+			SetMainCamera(cam_obj->AddComponent<Camera>());
+
+			// Sprite 셰이더는 Texture2DArray를 받으므로 1x1로 Slice
+			std::shared_ptr<Texture2DArray> tex = ResourceManager::GetInst().LoadUncached<Texture2DArray>("Texture2D/Magenta.png");
+			CHECK_F(tex != nullptr, "LoadingScene: failed to load image");
+			CHECK_F(tex->Slice(1, 1), "LoadingScene: failed to slice image");
+
+			// 공용 머티리얼을 건드리지 않도록 복제
+			std::shared_ptr<Material> mtrl = ResourceManager::GetInst().Find<Material>("Material_Sprite")->Clone();
+			mtrl->SetTexture(ShaderStage::Pixel, REG_T_BASE_COLOR, tex);
+
+			GameObject* img_obj = AddGameObject<GameObject>();
+			img_obj->AddComponent<SpriteRenderer>()->SetMaterial(0, mtrl);
+			img_obj->GetTransform()->SetLocalScale(float3(128.0f, 128.0f, 1.0f));
+			image_transform_ = img_obj->GetTransform();
+		}
+
 		worker_ = std::jthread([this]()
 			{
 				const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -52,6 +90,13 @@ namespace sc
 	void LoadingScene::OnFrameStart()
 	{
 		Super::OnFrameStart();
+
+		elapsed_time_ += engine::TimeManager::GetInst().GetDeltaTime();
+		if (engine::Transform* tr = image_transform_.get())
+		{
+			tr->SetLocalPosition(float3(std::sin(elapsed_time_ * 3.0f) * 200.0f, 0.0f, 0.0f));
+			tr->SetLocalRotationEuler(0.0f, 0.0f, elapsed_time_ * 3.0f);
+		}
 
 		if (false == is_done_.load(std::memory_order_acquire))
 		{
