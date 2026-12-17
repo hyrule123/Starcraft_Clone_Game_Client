@@ -249,6 +249,7 @@ namespace sc
 #define SPAWN_WRAITH 0
 #define SPAWN_DARK_TEMPLAR 1
 #define SPAWN_ULTRALISK 1
+#define SPAWN_ZERGLING 1
 
 #if SPAWN_MARINE
 		{	// 마린
@@ -319,6 +320,22 @@ namespace sc
 			}
 		}
 #endif //SPAWN_ULTRALISK
+
+#if SPAWN_ZERGLING
+		{
+			constexpr int32_t kTestCount = 30;
+			constexpr int32_t kBaseX = 2048;
+			constexpr int32_t kBaseY = 2048;
+
+			for (int32_t i = 0; i < kTestCount; ++i)
+			{
+				uint32_t test_id = SCSim::kInvalidUnitId;
+				constexpr int32_t kSpacingX = 8;
+				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ZergZergling, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+			}
+		}
+#endif //SPAWN_ZERGLING
 
 
 		//{	// [테스트] EMP Shockwave (E 키)
@@ -501,14 +518,6 @@ namespace sc
 			return false;
 		}
 
-		// GameInfo
-		result = SCSim_GetGameInfo(sc_sim_ctx_, &game_info_);
-		if (!result)
-		{
-			ERR_MSG("Failed to get game info: {}", SCSim_GetLastError());
-			return false;
-		}
-
 		// SpriteTypeData(불변값이므로 1회만 시행)
 		const SCSim::SpriteTypeData* types = nullptr;
 		const int32_t type_count = SCSim_GetSpriteTypes(sc_sim_ctx_, &types);
@@ -569,150 +578,6 @@ namespace sc
 		return &(unit_obj->GetSCUnit()->GetSnapshot());
 	}
 
-	const SCSim::SpriteData* MainGameScene::GetSpriteData(uint32_t sprite_index) const
-	{
-		if (!is_map_loaded_) { return nullptr; }
-
-		// 슬롯은 비어도 오브젝트를 유지(풀링)하므로, 이번 싱크에 본 슬롯이 아니면 캐시가 낡은 값일 수 있음
-		const SpriteSlot& slot = sprite_slots_[sprite_index];
-		if (slot.serial != sprite_sync_serial_) { return nullptr; }
-
-		const SCSpriteObj* sprt_obj = slot.object.get();
-		if (sprt_obj == nullptr) { return nullptr; }
-
-		return &(sprt_obj->GetSpriteData());
-	}
-
-	bool MainGameScene::IsUnitVisibleToLocal(const SCSim::UnitData& unit) const
-	{
-		// 숨김 유닛(탑승·생산 중 등)은 이번 싱크에 스프라이트를 보지 않았으므로 nullptr → 보이지 않음
-		const SCSim::SpriteData* sprt_data = GetSpriteData(unit.sprite_index);
-		if (sprt_data == nullptr)
-		{
-			return false;
-		}
-
-		// 내 유닛은 시야·탐지와 무관하게 보임
-		if (unit.owner == static_cast<int32_t>(local_player_))
-		{
-			return true;
-		}
-
-		// 안개
-		const uint32_t local_bit = 1u << static_cast<uint32_t>(local_player_);
-		if ((sprt_data->visibility_flags & local_bit) == 0)
-		{
-			return false;
-		}
-
-		// 미탐지 적 클로킹 (SyncSprites에서 표시). GetSpriteData가 통과했으므로 인덱스는 유효
-		const SpriteSlot& slot = sprite_slots_[unit.sprite_index];
-		if (slot.undetected_serial == sprite_sync_serial_)
-		{
-			return false;
-		}
-
-		return true;
-	}
-
-	uint32_t MainGameScene::PickUnitAt(int2 sc_pos) const
-	{
-		// 원작 select_get_unit_at의 탐색 영역: square_at(pos, 32) + 오른쪽·아래로 최대 유닛 크기
-		constexpr int32_t kPickSearchMargin = 32;
-
-		// 마우스 주변에 사각형을 만들어 이 범위 안 유닛을 탐색
-		const int32_t left = sc_pos.x - kPickSearchMargin;
-		const int32_t top = sc_pos.y - kPickSearchMargin;
-		const int32_t right = sc_pos.x + kPickSearchMargin + game_info_.max_unit_width;
-		const int32_t bottom = sc_pos.y + kPickSearchMargin + game_info_.max_unit_height;
-		const uint32_t* unit_ids = nullptr;
-		const int32_t count = SCSim_FindUnitsInRect(sc_sim_ctx_, left, top, right, bottom, &unit_ids);
-		if (count <= 0 || unit_ids == nullptr)
-		{
-			return SCSim::kInvalidUnitId;
-		}
-
-		const SCImageLibrary& img_lib = SCResourceManager::GetInst().GetSCImageLibrary();
-
-		
-		uint32_t candidate = SCSim::kInvalidUnitId;
-		uint32_t cand_rank = 0;
-
-		for (int32_t i = 0; i < count; ++i)
-		{
-			const SCSim::UnitData* unit_data = GetUnitData(unit_ids[i]);
-			if (unit_data == nullptr) { continue; }
-			if (!IsSelectableUnitType(unit_data->unit_type)) { continue; }
-			if (!IsUnitVisibleToLocal(*unit_data)) { continue; }
-
-			ASSERT(unit_data->sprite_index < sprite_slots_.size());
-			const SpriteSlot& sprt_slot = sprite_slots_[unit_data->sprite_index];
-			if (sprt_slot.serial != sprite_sync_serial_) { continue; }
-
-			// 스프라이트 → 이미지 범위는 스냅샷에만 있음. Hidden 이미지도 포함(원작 sprite_clickable_bounds와 동일)
-			const SCSim::SpriteData& sprt_data = sprite_snapshots_[sprt_slot.snapshot_idx];
-			const std::span<const SCSim::ImageData> images = image_snapshots_.subspan(sprt_data.first_image, sprt_data.image_count);
-
-			// Image 경계의 합집합을 구한다.
-			bool has_bounds = false;
-			int32_t l = std::numeric_limits<int32_t>::max();
-			int32_t t = std::numeric_limits<int32_t>::max();
-			int32_t r = std::numeric_limits<int32_t>::min();
-			int32_t b = std::numeric_limits<int32_t>::min();
-
-			for (const SCSim::ImageData& img : images)
-			{
-				if ((img.flags & SCSim::ImageFlags::Clickable) == 0) { continue; }
-
-				const BakedGrp& grp = img_lib.GetGrp(img.image_type);
-				if (grp.texture == nullptr) { continue; }
-
-				ASSERT(img.frame < grp.frame_rects.size());
-				const GrpFrameRect& fr = grp.frame_rects[img.frame];
-
-				// 부호 없는 값은 계산 전에 int32_t로 (음수 좌표가 나올 수 있음)
-				const int32_t fr_x = static_cast<int32_t>(fr.offset.x);
-				const int32_t fr_y = static_cast<int32_t>(fr.offset.y);
-				const int32_t fr_w = static_cast<int32_t>(fr.size.x);
-				const int32_t fr_h = static_cast<int32_t>(fr.size.y);
-				const int32_t half_w = static_cast<int32_t>(grp.texture->GetWidth() >> 1);
-				const int32_t half_h = static_cast<int32_t>(grp.texture->GetHeight() >> 1);
-
-				const int32_t base_x = sprt_data.x + img.offset_x;
-				const int32_t base_y = sprt_data.y + img.offset_y;
-
-				// OpenBW get_image_map_position과 동일
-				const int32_t img_l = ((img.flags & SCSim::ImageFlags::HorizontallyFlipped) != 0)
-					? base_x + half_w - (fr_x + fr_w)
-					: base_x + fr_x - half_w;
-				const int32_t img_t = ((img.flags & SCSim::ImageFlags::YFrozen) != 0)
-					? img.frozen_y_value
-					: base_y + fr_y - half_h;
-
-				l = std::min(l, img_l);
-				t = std::min(t, img_t);
-				r = std::max(r, img_l + fr_w);
-				b = std::max(b, img_t + fr_h);
-				has_bounds = true;
-			}
-
-			if (!has_bounds) { continue; }
-
-			// 마우스로 찍은 위치에 Frame 합집합이 존재하면 후보군
-			// [l, r) × [t, b)
-			if (sc_pos.x < l || r <= sc_pos.x || sc_pos.y < t || b <= sc_pos.y) { continue; }
-
-			// rank가 높은(더 위에 그려지는) 오브젝트를 최종 후보군으로 선택
-			if (candidate == SCSim::kInvalidUnitId || cand_rank < sprt_slot.rank)
-			{
-				candidate = unit_ids[i];
-				cand_rank = sprt_slot.rank;
-			}
-		}
-
-		return candidate;
-	}
-
 	void MainGameScene::SyncUnits()
 	{
 		using namespace engine;
@@ -769,14 +634,13 @@ namespace sc
 	{
 		++sprite_sync_serial_;
 
-		{
-			SCSim::SpriteSnapshot snapshot = {};
-			bool result = SCSim_GetSprites(sc_sim_ctx_, &snapshot);
-			CHECK_F(result, "SCSim_GetSprites failed: {}", SCSim_GetLastError());
+		// 스냅샷은 이 함수 안에서만 사용 (내용은 다음 NextFrame / GetSprites 호출 전까지 유효)
+		SCSim::SpriteSnapshot snapshot = {};
+		const bool got_sprites = SCSim_GetSprites(sc_sim_ctx_, &snapshot);
+		CHECK_F(got_sprites, "SCSim_GetSprites failed: {}", SCSim_GetLastError());
 
-			sprite_snapshots_ = std::span(snapshot.sprites, static_cast<size_t>(snapshot.sprite_count));
-			image_snapshots_ = std::span(snapshot.images, static_cast<size_t>(snapshot.image_count));
-		}
+		const std::span sprite_snapshots(snapshot.sprites, static_cast<size_t>(snapshot.sprite_count));
+		const std::span image_snapshots(snapshot.images, static_cast<size_t>(snapshot.image_count));
 
 		const uint32_t* selection = nullptr;
 		int32_t selected = SCSim_GetSelection(sc_sim_ctx_, local_player_, &selection);
@@ -835,9 +699,9 @@ namespace sc
 
 		// 보이는 스프라이트를 원작 그리기 순서로 정렬
 		uint32_t visible_count = 0;
-		for (size_t i = 0; i < sprite_snapshots_.size(); ++i)
+		for (size_t i = 0; i < sprite_snapshots.size(); ++i)
 		{
-			const SCSim::SpriteData& sprt_data = sprite_snapshots_[i];
+			const SCSim::SpriteData& sprt_data = sprite_snapshots[i];
 
 			// 숨김 스프라이트는 serial을 갱신하지 않음 → 아래 정리 루프에서 스프라이트/이미지 모두 비활성화
 			if ((sprt_data.flags & SCSim::SpriteFlags::Hidden) != 0)
@@ -858,14 +722,12 @@ namespace sc
 		for (uint32_t rank = 0; rank < visible_count; ++rank)
 		{
 			const uint32_t snapshot_idx = static_cast<uint32_t>(sprite_sort_buffer_[rank] & 0xFFFFFFFFull);
-			const SCSim::SpriteData& sprt_data = sprite_snapshots_[snapshot_idx];
+			const SCSim::SpriteData& sprt_data = sprite_snapshots[snapshot_idx];
 
 			ASSERT(sprt_data.index < sprite_slots_.size());
 			ASSERT(sprt_data.owner >= 0 && static_cast<size_t>(sprt_data.owner) < player_data_.size());
 
 			SpriteSlot& sprt_slot = sprite_slots_[sprt_data.index];	// 슬롯 번호로 조회 (sparse)
-			sprt_slot.rank = rank;
-			sprt_slot.snapshot_idx = snapshot_idx;
 
 			const uint32_t player_color_idx = static_cast<uint32_t>(player_data_[sprt_data.owner].color);
 
@@ -881,9 +743,9 @@ namespace sc
 			sprt_obj->SetActive(true);
 
 			// Sprite는 Image 배열의 Subspan을 소유한다.(사이즈 검사)
-			ASSERT(sprt_data.first_image + sprt_data.image_count <= static_cast<uint32_t>(image_snapshots_.size()));
+			ASSERT(sprt_data.first_image + sprt_data.image_count <= static_cast<uint32_t>(image_snapshots.size()));
 
-			// 첫 그림자 '직전'에 원을 끼워 넣어야 함 -> pending_circle = true로 마킹해 두고, 그림자가 아닌 이미지를 처음으로 만나면 끼워 넣고 off
+			// 첫 그림자 직후, 본체 사이에 원을 끼워 넣어야 함 -> pending_circle = true로 마킹해 두고, 그림자가 아닌 이미지를 처음으로 만나면 끼워 넣고 off
 			const bool is_selected = (sprt_slot.selected_serial == sprite_sync_serial_);
 			bool circle_pending = is_selected;		// 아직 원을 끼우지 않음
 			uint32_t circle_depth_key = 0;
@@ -893,7 +755,7 @@ namespace sc
 
 			// Subspan을 만들고, 역방향으로 순회
 			// 아래 → 위 (OpenBW draw_sprite의 reverse(sprite->images)와 같은 방향)
-			for (const SCSim::ImageData& img_data : (image_snapshots_.subspan(sprt_data.first_image, sprt_data.image_count) | std::views::reverse))
+			for (const SCSim::ImageData& img_data : (image_snapshots.subspan(sprt_data.first_image, sprt_data.image_count) | std::views::reverse))
 			{
 				if ((img_data.flags & SCSim::ImageFlags::Hidden) != 0)
 				{
@@ -1103,7 +965,10 @@ namespace sc
 		const engine::int32_2 mouse_pos = engine::InputManager::GetInst().GetMousePos();
 		input_frame.mouse_sc = cam_script->ScreenToSc(mouse_pos);
 		
-		input_frame.hover_unit_id = PickUnitAt(input_frame.mouse_sc);
+		const bool picked = SCSim_PickUnitAt(sc_sim_ctx_, local_player_,
+			input_frame.mouse_sc.x, input_frame.mouse_sc.y, &input_frame.hover_unit_id);
+		CHECK_F(picked, "SCSim_PickUnitAt failed: {}", SCSim_GetLastError());
+
 		input_frame.left_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseLeft);
 		input_frame.left_up = engine::InputManager::GetInst().GetKeyUp(engine::KeyCode::kMouseLeft);
 		input_frame.right_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseRight);

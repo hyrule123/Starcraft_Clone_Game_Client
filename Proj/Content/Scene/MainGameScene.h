@@ -20,7 +20,6 @@ namespace engine
 namespace sc
 {
     class SCUnitObj;
-    class SCImageLibrary;
     
     class SCSpriteObj;
     class SCImageObj;
@@ -43,10 +42,6 @@ namespace sc
         uint32_t selected_serial = 0;	// == sprite_sync_serial_ 이면 선택됨
         uint32_t selected_slot = 0;		// selected_serial이 유효할 때만 의미 있음 (Pool 인덱스)
         uint32_t undetected_serial = 0;
-
-        // serial == sprite_sync_serial_일 때만 유효
-        uint32_t rank = 0;		    // 이번 싱크 그리기 순위, 클수록 카메라와 가까움(앞)
-        uint32_t snapshot_idx = 0;	// 이번 싱크 SpriteSnapshot::sprites 내 위치
     };
 
     struct ImageSlot
@@ -88,15 +83,6 @@ namespace sc
         // unit_objects_ → SCUnit 캐시, 없으면 nullptr
         const SCSim::UnitData* GetUnitData(uint32_t unit_id) const;	
 
-        // 이번 싱크에 본 슬롯의 SCSpriteObj 캐시, 아니면 nullptr
-        const SCSim::SpriteData* GetSpriteData(uint32_t sprite_index) const;
-
-        // 시야(visibility_flags) + 미탐지 적 클로킹 제외
-        bool IsUnitVisibleToLocal(const SCSim::UnitData& unit) const;	
-
-        // 클릭 판정, 없으면 kInvalidUnitId
-        uint32_t PickUnitAt(int2 sc_pos) const;		
-
         SCSim::Player GetLocalPlayer() const { return local_player_; }
 
     private:
@@ -118,14 +104,11 @@ namespace sc
 #pragma region SNAPSHOTS
         // ===== 초기화 시 1회 =====
         // 소유자: SCSim::Context, 이 클래스와 수명을 같이 하므로 에러 위험 없음
-		SCSim::GameInfo game_info_ = {};
         std::span<const SCSim::SpriteTypeData> sprite_types_ = {};
         // =======================
         
         // ===== 매 프레임 =====
         std::span<const SCSim::UnitData> sc_units_ = {};
-		std::span<const SCSim::SpriteData> sprite_snapshots_ = {};
-		std::span<const SCSim::ImageData> image_snapshots_ = {};
         // ====================
 #pragma endregion SNAPSHOTS
 

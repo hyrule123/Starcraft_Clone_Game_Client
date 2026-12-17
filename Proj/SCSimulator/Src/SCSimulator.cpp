@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <limits>
 #include <cassert>
+#include <algorithm>
 
 // 헤더에서 전역으로 선언했으므로 정의도 전역
 struct SCSim::Context
@@ -41,7 +42,7 @@ struct SCSim::Context
     std::array<std::array<uint32_t, SCSim::kMaxSelection>,
         std::tuple_size_v<decltype(bwgame::action_state::selection)>> selection_buffers = {};
 
-    // GetTiles 결과 버퍼. 맵 최대 크기(kMaxMapTiles²)만큼, 실제 맵 크기만큼만 채움
+    // SCSim_GetMegatileStates 결과 버퍼. 맵 최대 크기(kMaxMapTiles²)만큼, 실제 맵 크기만큼만 채움
     std::array<SCSim::MegatileState, static_cast<size_t>(SCSim::kMaxMapMegatiles)* static_cast<size_t>(SCSim::kMaxMapMegatiles)> megatile_states_buffer = {};
 };
 
@@ -156,6 +157,254 @@ namespace // Snapshot
     }
 }  // namespace
 
+namespace // Picking
+{
+    // 원작 클라이언트에서 클릭·드래그로 선택할 수 없는 유닛 타입
+    bool IsSelectableUnitType(const bwgame::unit_t* u)
+    {
+        switch (u->unit_type->id)
+        {
+        case bwgame::UnitTypes::Terran_Nuclear_Missile:
+        case bwgame::UnitTypes::Protoss_Scarab:
+        case bwgame::UnitTypes::Spell_Disruption_Web:
+        case bwgame::UnitTypes::Spell_Dark_Swarm:
+        case bwgame::UnitTypes::Special_Upper_Level_Door:
+        case bwgame::UnitTypes::Special_Right_Upper_Level_Door:
+        case bwgame::UnitTypes::Special_Pit_Door:
+        case bwgame::UnitTypes::Special_Right_Pit_Door:
+            return false;
+        default:
+            return true;
+        }
+    }
+
+    // viewer(0~7, 호출부에서 검사)가 화면에서 보고 선택할 수 있는 유닛인지
+    bool IsSelectableByViewer(const bwgame::action_functions& funcs, const bwgame::unit_t* u, int32_t viewer)
+    {
+        if (!IsSelectableUnitType(u))
+        {
+            return false;
+        }
+
+        // 탑승·생산 중 등. 자기 유닛이라도 화면에 없으므로 소유자 검사보다 먼저
+        if (funcs.s_hidden(u->sprite))
+        {
+            return false;
+        }
+
+        // 자기 유닛은 시야·탐지와 무관하게 보임
+        if (u->owner == viewer)
+        {
+            return true;
+        }
+
+        // 안개
+        if ((u->sprite->visibility_flags & (1 << viewer)) == 0)
+        {
+            return false;
+        }
+
+        // 미탐지 클로킹·버로우
+        return !funcs.unit_is_undetected(u, viewer);
+    }
+
+    // Clickable 이미지들의 프레임 영역을 합친 사각형([from, to)) 안에 pos가 있는지
+    // 원작과 같이 숨김 이미지도 포함
+    bool IsInClickableBounds(const bwgame::action_functions& funcs, const bwgame::sprite_t* sprite, bwgame::xy pos)
+    {
+        bool has_bounds = false;
+        bwgame::rect bounds = {};
+
+        for (const bwgame::image_t* image : bwgame::ptr(sprite->images))
+        {
+            if (!funcs.i_flag(image, bwgame::image_t::flag_clickable))
+            {
+                continue;
+            }
+
+            const auto& frame = image->grp->frames.at(image->frame_index);
+            const bwgame::xy from = funcs.get_image_map_position(image);
+            const bwgame::xy to = from + bwgame::xy(static_cast<int>(frame.size.x), static_cast<int>(frame.size.y));
+
+            if (!has_bounds)
+            {
+                bounds = { from, to };
+                has_bounds = true;
+                continue;
+            }
+
+            bounds.from.x = std::min(bounds.from.x, from.x);
+            bounds.from.y = std::min(bounds.from.y, from.y);
+            bounds.to.x = std::max(bounds.to.x, to.x);
+            bounds.to.y = std::max(bounds.to.y, to.y);
+        }
+
+        return has_bounds && funcs.is_in_bounds(pos, bounds);
+    }
+
+    // pos에 그려지는 이미지 픽셀이 불투명한지 (화면에 보이는 픽셀 기준)
+    // OpenBW ui의 image_has_data_at은 픽셀이 어긋나므로(일반 1px, 반전은 좌우 여백 차이만큼 추가) 따르지 않음
+    bool IsImageOpaqueAt(const bwgame::action_functions& funcs, const bwgame::image_t* image, bwgame::xy pos)
+    {
+        const auto& frame = image->grp->frames.at(image->frame_index);
+        const int width = static_cast<int>(frame.size.x);
+        const int height = static_cast<int>(frame.size.y);
+
+        // 반전·YFrozen이 이미 반영된 프레임 좌상단 기준
+        const bwgame::xy local = pos - funcs.get_image_map_position(image);
+        if (local.x < 0 || local.x >= width || local.y < 0 || local.y >= height)
+        {
+            return false;
+        }
+
+        // 화면 x → GRP 원본 x
+        const bool flipped = funcs.i_flag(image, bwgame::image_t::flag_horizontally_flipped);
+        const int target_x = flipped ? (width - 1 - local.x) : local.x;
+
+        // 한 행의 RLE: 0x80 = 투명 구간, 0x40 = 한 색 반복(색 1바이트), 그 외 = 색 나열(길이만큼)
+        // 구간 길이의 합이 width와 같음은 OpenBW read_grp가 보장
+        constexpr uint8_t kTransparentRun = 0x80;
+        constexpr uint8_t kRepeatRun = 0x40;
+
+        size_t cursor = frame.line_data_offset.at(static_cast<size_t>(local.y));
+        int run_end = 0;
+        while (true)
+        {
+            const uint8_t op = frame.data_container.at(cursor);
+            ++cursor;
+
+            if ((op & kTransparentRun) != 0)
+            {
+                run_end += op & 0x7f;
+                if (target_x < run_end)
+                {
+                    return false;
+                }
+            }
+            else if ((op & kRepeatRun) != 0)
+            {
+                run_end += op & 0x3f;
+                if (target_x < run_end)
+                {
+                    return true;
+                }
+                cursor += 1;
+            }
+            else
+            {
+                run_end += op;
+                if (target_x < run_end)
+                {
+                    return true;
+                }
+                cursor += op;
+            }
+        }
+    }
+
+    // 유닛 하나(터렛은 별개 유닛)의 픽셀 판정
+    bool IsUnitOpaqueAt(const bwgame::action_functions& funcs, const bwgame::unit_t* u, bwgame::xy pos)
+    {
+        if (!IsInClickableBounds(funcs, u->sprite, pos))
+        {
+            return false;
+        }
+
+        // 유닛 타입 플래그 0x100: OpenBW에는 이름이 없고 BWAPI에서는 AnimatedIdle
+        // OpenBW ui는 이 플래그가 있으면 모든 Clickable 이미지를, 없으면 본체 이미지만 검사
+        if (!funcs.ut_flag(u, bwgame::unit_type_t::flag_100))
+        {
+            const bwgame::image_t* main_image = u->sprite->main_image;
+            return main_image && IsImageOpaqueAt(funcs, main_image, pos);
+        }
+
+        for (const bwgame::image_t* image : bwgame::ptr(u->sprite->images))
+        {
+            if (funcs.i_flag(image, bwgame::image_t::flag_clickable) && IsImageOpaqueAt(funcs, image, pos))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 본체 또는 터렛(시즈 탱크·골리앗 등)의 픽셀 판정
+    bool IsUnitOrSubunitOpaqueAt(const bwgame::action_functions& funcs, const bwgame::unit_t* u, bwgame::xy pos)
+    {
+        return IsUnitOpaqueAt(funcs, u, pos) || (u->subunit && IsUnitOpaqueAt(funcs, u->subunit, pos));
+    }
+
+    // 그리기 순서 비교용 (클수록 앞). 순서: elevation → y(지상만) → 터렛 → sprite index
+    // Content의 MakeSortKey와 같은 기준이어야 화면에서 앞에 보이는 유닛이 선택됨
+    std::tuple<int, int, bool, size_t> MakePickDepthKey(const bwgame::sprite_t* sprite)
+    {
+        constexpr int kGroundElevationMax = 4;
+        const int y = (sprite->elevation_level <= kGroundElevationMax) ? sprite->position.y : 0;
+        const bool is_turret = (sprite->flags & bwgame::sprite_t::flag_turret) != 0;
+        return { sprite->elevation_level, y, is_turret, sprite->index };
+    }
+
+    // pos에서 viewer가 클릭한 유닛 (없으면 nullptr). 비교 순서는 OpenBW ui의 select_get_unit_at과 동일
+    // - 앞쪽 유닛의 픽셀이 불투명하면 앞쪽
+    // - 앞쪽이 투명하면 뒤쪽의 불투명 여부와 무관하게 placement_size가 작은 쪽 (같으면 먼저 찾은 쪽)
+    const bwgame::unit_t* PickUnit(const bwgame::action_functions& funcs, const bwgame::game_state& game,
+        bwgame::xy pos, int32_t viewer)
+    {
+        constexpr int kSearchMargin = 32;
+
+        // finder 박스는 이미지보다 작을 수 있으므로 여유를 두고 탐색
+        bwgame::rect area = funcs.square_at(pos, kSearchMargin);
+        area.to += bwgame::xy(game.max_unit_width, game.max_unit_height);
+
+        const auto placement_area = [](const bwgame::unit_t* u)
+            {
+                return u->unit_type->placement_size.x * u->unit_type->placement_size.y;
+            };
+
+        const bwgame::unit_t* best = nullptr;
+        for (const bwgame::unit_t* found : funcs.find_units_noexpand(area))
+        {
+            if (!IsInClickableBounds(funcs, found->sprite, pos))
+            {
+                continue;
+            }
+
+            // unit_finder_insert가 터렛을 넣지 않으므로 항상 본체지만, 터렛이 들어와도 본체를 선택하도록 방어
+            const bwgame::unit_t* u = funcs.unit_main_unit(found);
+            if (!u)
+            {
+                continue;
+            }
+
+            // 보이지 않는 유닛이 아래 비교에 끼어들어 보이는 유닛을 가리지 않도록 먼저 거름
+            if (!IsSelectableByViewer(funcs, u, viewer))
+            {
+                continue;
+            }
+
+            if (!best)
+            {
+                best = u;
+                continue;
+            }
+
+            const bool is_front = MakePickDepthKey(u->sprite) > MakePickDepthKey(best->sprite);
+            const bwgame::unit_t* front = is_front ? u : best;
+            if (IsUnitOrSubunitOpaqueAt(funcs, front, pos))
+            {
+                best = front;
+                continue;
+            }
+
+            if (placement_area(u) < placement_area(best))
+            {
+                best = u;
+            }
+        }
+        return best;
+    }
+}  // namespace
+
 extern "C" {
     const char* SCSim_GetLastError() 
     {
@@ -251,32 +500,6 @@ extern "C" {
 
         ctx->broken = true;
         return false;
-    }
-
-    bool SCSim_GetGameInfo(SCSim::Context* ctx, SCSim::GameInfo* out)
-    {
-        if (!out)
-        {
-            SetError("SCSim_GetGameInfo: out is null");
-            return false;
-        }
-        if (!CheckContext(ctx, "SCSim_GetGameInfo"))
-        {
-            return false;
-        }
-
-        // 단순 값 복사라 예외·부분 진행 상태가 없음. game_state는 맵 로드(CheckContext 통과) 후 항상 존재
-        const auto& st = ctx->sim.st();
-        if (!st.game)
-        {
-            SetError("SCSim_GetGameInfo: game state is null");
-            return false;
-        }
-
-        *out = {};
-        out->max_unit_width = st.game->max_unit_width;
-        out->max_unit_height = st.game->max_unit_height;
-        return true;
     }
 
     int32_t SCSim_GetSpriteTypes(SCSim::Context* ctx, const SCSim::SpriteTypeData** out)
@@ -533,9 +756,13 @@ extern "C" {
         return -1;  // 읽기 전용이므로 broken 처리 안 함
     }
 
-    bool SCSim_GetSelectInfo(SCSim::Context* ctx, const uint32_t* unit_ids, int32_t count, uint32_t* out_flags)
+    bool SCSim_GetSelectInfo(SCSim::Context* ctx, SCSim::Player viewer, const uint32_t* unit_ids, int32_t count, uint32_t* out_flags)
     {
         if (!CheckContext(ctx, "SCSim_GetSelectInfo"))
+        {
+            return false;
+        }
+        if (!CheckActionPlayerRange(viewer, "SCSim_GetSelectInfo"))
         {
             return false;
         }
@@ -569,6 +796,10 @@ extern "C" {
                 if (funcs.unit_can_be_multi_selected(u))
                 {
                     flags |= SCSim::SelectInfoFlags::MultiSelectable;
+                }
+                if (IsSelectableByViewer(funcs, u, static_cast<int32_t>(viewer)))
+                {
+                    flags |= SCSim::SelectInfoFlags::SelectableByViewer;
                 }
                 *out = flags;
             }
@@ -1035,6 +1266,53 @@ extern "C" {
             SetError("SCSim_FindUnitsInRect: unknown exception");
         }
         return -1;
+    }
+
+    bool SCSim_PickUnitAt(SCSim::Context* ctx, SCSim::Player viewer, int32_t x, int32_t y, uint32_t* out_unit_id)
+    {
+        if (!out_unit_id)
+        {
+            SetError("SCSim_PickUnitAt: out_unit_id is null");
+            return false;
+        }
+        *out_unit_id = SCSim::kInvalidUnitId;
+        if (!CheckContext(ctx, "SCSim_PickUnitAt"))
+        {
+            return false;
+        }
+        if (!CheckActionPlayerRange(viewer, "SCSim_PickUnitAt"))
+        {
+            return false;
+        }
+
+        // 조회 전용 — 상태를 건드리지 않으므로 실패해도 broken 아님
+        try
+        {
+            const bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
+            const bwgame::game_state& game = *ctx->sim.st().game;
+
+            // 맵 밖은 대상 없음 (실패 아님)
+            if (x < 0 || y < 0 || static_cast<size_t>(x) >= game.map_width || static_cast<size_t>(y) >= game.map_height)
+            {
+                return true;
+            }
+
+            const bwgame::unit_t* u = PickUnit(funcs, game, bwgame::xy(x, y), static_cast<int32_t>(viewer));
+            if (u)
+            {
+                *out_unit_id = funcs.get_unit_id_32(u).raw_value;
+            }
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            SetError(std::string("SCSim_PickUnitAt: ") + e.what());
+        }
+        catch (...)
+        {
+            SetError("SCSim_PickUnitAt: unknown exception");
+        }
+        return false;
     }
 
     bool SCSim_GetUnitVitals(SCSim::Context* ctx, uint32_t unit_id, SCSim::UnitVitals* out)

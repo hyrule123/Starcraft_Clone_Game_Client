@@ -40,10 +40,16 @@ namespace sc
 			if (from.x > to.x) { std::swap(from.x, to.x); }
 			if (from.y > to.y) { std::swap(from.y, to.y); }
 
+			// 드래그 영역이 작으면 클릭으로 처리
 			if (to.x - from.x <= kClickThreshold || to.y - from.y <= kClickThreshold)
 			{
 				// 정규화한 from(좌상단)으로 판정 — OpenBW와 동일
-				SelectByClick(owner_scene_->PickUnitAt(from));
+				uint32_t unit_id = SCSim::kInvalidUnitId;
+				const bool picked = SCSim_PickUnitAt(owner_scene_->GetSCSimContext(), owner_scene_->GetLocalPlayer(),
+					from.x, from.y, &unit_id);
+				CHECK_F(picked, "SCSim_PickUnitAt failed: {}", SCSim_GetLastError());
+
+				SelectByClick(unit_id);
 			}
 			else
 			{
@@ -69,21 +75,38 @@ namespace sc
 		const int32_t count = SCSim_FindUnitsInRect(sc_ctx, sc_min.x, sc_min.y, sc_max.x, sc_max.y, &found_units);
 		CHECK_F(0 <= count, "SCSim_FindUnitsInRect failed: {}", SCSim_GetLastError());
 
-		// 1차: 거르면서 분류 (finder 순서 유지). 결과 버퍼는 공유되므로 이 루프에서 바로 소비
-		std::vector<uint32_t> own_units;
+		// 빈 영역 드래그: 기존의 선택 상태를 건드리지 않음
+		if (count == 0) { return; }
+
+		// 출력 버퍼는 호출자 소유 (count칸)
+		std::vector<uint32_t> select_flags(static_cast<size_t>(count), 0);
+		const bool result = SCSim_GetSelectInfo(sc_ctx, local_player, found_units, count, select_flags.data());
+		CHECK_F(result, "SCSim_GetSelectInfo failed: {}", SCSim_GetLastError());
+
+		// 소유자별 분류 (finder 순서 유지)
+		std::vector<uint32_t> selection;					// 내 유닛 중 다중 선택 가능한 것, 최대 12개
+		uint32_t first_own = SCSim::kInvalidUnitId;
 		uint32_t first_other = SCSim::kInvalidUnitId;		// 내 것이 아닌 비중립(적·동맹)
 		uint32_t first_neutral = SCSim::kInvalidUnitId;
 
-		for (const uint32_t unit_id : std::span(found_units, static_cast<size_t>(count)))
+		for (size_t i = 0; i < select_flags.size(); ++i)
 		{
+			// 뷰어가 선택 불가능할 경우 무시
+			if ((select_flags[i] & SCSim::SelectInfoFlags::SelectableByViewer) == 0) { continue; }
+
+			const uint32_t unit_id = found_units[i];
 			const SCSim::UnitData* unit_data = owner_scene_->GetUnitData(unit_id);
 			if (unit_data == nullptr) { continue; }
-			if (!IsSelectableUnitType(unit_data->unit_type)) { continue; }
-			if (!owner_scene_->IsUnitVisibleToLocal(*unit_data)) { continue; }
 
 			if (unit_data->owner == local_id)
 			{
-				own_units.push_back(unit_id);
+				if (first_own == SCSim::kInvalidUnitId) { first_own = unit_id; }
+
+				const bool is_multi = (select_flags[i] & SCSim::SelectInfoFlags::MultiSelectable) != 0;
+				if (is_multi && selection.size() < static_cast<size_t>(SCSim::kMaxSelection))
+				{
+					selection.push_back(unit_id);
+				}
 			}
 			else if (unit_data->owner == kNeutralId)
 			{
@@ -95,41 +118,18 @@ namespace sc
 			}
 		}
 
-		std::vector<uint32_t> selection;
-
-		if (!own_units.empty())
+		// 다중 선택할 내 유닛이 없으면 하나만: 내 것(건물 등) → 적·동맹 → 중립
+		if (selection.empty())
 		{
-			// 출력 버퍼는 호출자 소유 (count칸)
-			std::vector<uint32_t> select_flags(own_units.size(), 0);
-			const bool result = SCSim_GetSelectInfo(sc_ctx, own_units.data(), static_cast<int32_t>(own_units.size()), select_flags.data());
-			CHECK_F(result, "SCSim_GetSelectInfo failed: {}", SCSim_GetLastError());
+			uint32_t single = first_own;
+			if (single == SCSim::kInvalidUnitId) { single = first_other; }
+			if (single == SCSim::kInvalidUnitId) { single = first_neutral; }
 
-			// 2차: 내 유닛 중 다중 선택 가능한 것만 (첫 원소 포함), 최대 12개
-			for (size_t i = 0; i < own_units.size(); ++i)
-			{
-				if ((select_flags[i] & SCSim::SelectInfoFlags::MultiSelectable) == 0) { continue; }
+			// 선택할 수 있는 유닛이 없음: 기존의 선택 상태를 건드리지 않음
+			if (single == SCSim::kInvalidUnitId) { return; }
 
-				selection.push_back(own_units[i]);
-				if (selection.size() >= static_cast<size_t>(SCSim::kMaxSelection)) { break; }
-			}
-
-			// 다중 선택 가능한 유닛이 없음(건물만) → 첫 번째 하나
-			if (selection.empty())
-			{
-				selection.push_back(own_units[0]);
-			}
+			selection.push_back(single);
 		}
-		else if (first_other != SCSim::kInvalidUnitId)
-		{
-			selection.push_back(first_other);		// 적·동맹 단독 (비중립이 있으면 중립 제외)
-		}
-		else if (first_neutral != SCSim::kInvalidUnitId)
-		{
-			selection.push_back(first_neutral);
-		}
-
-		// 빈 영역 드래그: 기존의 선택 상태를 건드리지 않음
-		if (selection.empty()) { return; }
 
 		const int32_t selected = SCSim_Select(sc_ctx, local_player, selection.data(), static_cast<int32_t>(selection.size()));
 		CHECK_F(0 <= selected, "SCSim_Select failed: {}", SCSim_GetLastError());	// 0개 선택은 정상

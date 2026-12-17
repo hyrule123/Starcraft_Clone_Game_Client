@@ -24,10 +24,6 @@ extern "C" {
 #pragma region ONCE PER LIFETIME
 	SCSIM_API bool SCSim_LoadMap(SCSim::Context* ctx, const char* map_path, bool create_map_units);
 
-	// 맵 로드 후 불변인 게임 전역 정보를 out에 채움. 초기화 시 1회 조회
-	// 실패 시 false
-	SCSIM_API bool SCSim_GetGameInfo(SCSim::Context* ctx, SCSim::GameInfo* out);
-
 	// Sprite 타입 별로 sprites.dat 전체(sprite_type id = 인덱스)를 컨텍스트 소유 버퍼로, 포인터는 컨텍스트 수명 동안 유효
 	// 데이터 버퍼의 크기는 크지 않으나, 1회 로드 시 불변 -> 초기화 시 1회만 호출
 	// 성공 시 개수를 반환, 실패 시 -1
@@ -54,9 +50,10 @@ extern "C" {
 	// 반환: 개수(0~kMaxSelection), 실패 시 -1이며 *out_unit_ids = nullptr
 	SCSIM_API int32_t SCSim_GetSelection(SCSim::Context* ctx, SCSim::Player owner, const uint32_t** out_unit_ids);
 
-	// unit_ids[i]의 선택 판정 정보를 out_flags[i]에 기록 (SelectInfoFlags). 입력 순서 그대로, 필터링 없음
+	// viewer(0~7) 기준으로 unit_ids[i]의 선택 판정 정보를 out_flags[i]에 기록 (SelectInfoFlags)
+	// 입력 순서 그대로, 필터링 없음 — 무효 ID는 None
 	// unit_ids와 out_flags는 모두 count칸. count 0~kMaxUnits (0이면 두 포인터 모두 nullptr 허용). 실패 시 false
-	SCSIM_API bool SCSim_GetSelectInfo(SCSim::Context* ctx, const uint32_t* unit_ids, int32_t count, uint32_t* out_flags);
+	SCSIM_API bool SCSim_GetSelectInfo(SCSim::Context* ctx, SCSim::Player viewer, const uint32_t* unit_ids, int32_t count, uint32_t* out_flags);
 
 	// 현재 선택된 유닛들에게 명령 (owner 0~7)
 	// 대상 유닛 없음: kInvalidUnitId, 대상 타입 없음: UnitType::None
@@ -93,12 +90,19 @@ extern "C" {
 
 	// [left, right) × [top, bottom) 영역과 겹치는 유닛 ID를 컨텍스트 소유 버퍼에 채움 (SC 픽셀 좌표)
 	// 판정은 OpenBW find_units와 동일 — unit finder 박스(units.dat dimensions) 겹침
-	// unit finder 기본 동작으로 숨김·터렛·사망 유닛만 제외. 그 외 필터링 없음(소유자·시야·탐지·선택 가능 여부는 Content 몫)
+	// unit finder 기본 동작으로 숨김·터렛·사망 유닛만 제외. 시야·탐지·선택 가능 여부는 SCSim_GetSelectInfo로 조회
 	// 순서는 finder 순서(x 경계 정렬) 그대로. 맵 밖 영역은 거부하지 않음(결과가 비거나 일부만 나옴)
 	// 포인터는 컨텍스트 수명 동안 유효, 내용은 다음 FindUnitsInRect 호출 전까지 유효
 	// 반환: 개수(0~kMaxUnits), 실패(left > right 또는 top > bottom 포함) 시 -1이며 *out_unit_ids = nullptr
 	SCSIM_API int32_t SCSim_FindUnitsInRect(SCSim::Context* ctx, int32_t left, int32_t top,
 		int32_t right, int32_t bottom, const uint32_t** out_unit_ids);
+
+	// viewer(0~7)가 (x, y)를 클릭했을 때 선택되는 유닛 하나 (SC 픽셀 좌표)
+	// 숨김·안개·미탐지·선택 불가 타입은 제외 (자기 유닛은 안개·탐지 무관)
+	// 겹치면 앞쪽 유닛의 불투명 픽셀 우선, 앞쪽이 투명하면 placement_size가 작은 쪽
+	// 상태를 바꾸지 않는 조회. 대상이 없거나 맵 밖이면 true, *out_unit_id = kInvalidUnitId
+	// 실패 시 false, *out_unit_id = kInvalidUnitId (out_unit_id가 nullptr이 아닐 때)
+	SCSIM_API bool SCSim_PickUnitAt(SCSim::Context* ctx, SCSim::Player viewer, int32_t x, int32_t y, uint32_t* out_unit_id);
 
 	// 무효·사망 ID면 실패, hidden 유닛도 조회 가능(GetUnit과 동일)
 	SCSIM_API bool SCSim_GetUnitVitals(SCSim::Context* ctx, uint32_t unit_id, SCSim::UnitVitals* out);

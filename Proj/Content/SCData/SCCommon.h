@@ -40,23 +40,4 @@ namespace sc
 		bool right_down = {};
 		bool shift = {};
 	};
-
-	// 원작 클라이언트에서 클릭·드래그로 선택할 수 없는 유닛 타입
-	constexpr bool IsSelectableUnitType(SCSim::UnitType unit_type)
-	{
-		switch (unit_type)
-		{
-		case SCSim::UnitType::TerranNuclearMissile:
-		case SCSim::UnitType::ProtossScarab:
-		case SCSim::UnitType::SpellDisruptionWeb:
-		case SCSim::UnitType::SpellDarkSwarm:
-		case SCSim::UnitType::SpecialUpperLevelDoor:
-		case SCSim::UnitType::SpecialRightUpperLevelDoor:
-		case SCSim::UnitType::SpecialPitDoor:
-		case SCSim::UnitType::SpecialRightPitDoor:
-			return false;
-		default:
-			return true;
-		}
-	}
 }

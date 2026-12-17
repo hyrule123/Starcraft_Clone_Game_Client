@@ -9,14 +9,6 @@ namespace SCSim
 {
 	struct Context;	// Forward
 
-	// 맵 로드 후 불변인 게임 전역 정보. 초기화 시 1회 조회
-	struct GameInfo
-	{
-		int32_t max_unit_width;		// game_state::max_unit_width  — units.dat 전체 유닛 dimensions 최대 폭
-		int32_t max_unit_height;	// game_state::max_unit_height — 최대 높이
-	};
-	static_assert(std::is_trivially_copyable_v<GameInfo>&& std::is_standard_layout_v<GameInfo>);
-
 	struct Fp8
 	{
 		int32_t raw;
@@ -223,6 +215,7 @@ namespace SCSim
 			None = 0,
 			Valid = 0x1,			// 살아 있는 유닛
 			MultiSelectable = 0x2,	// action_functions::unit_can_be_multi_selected
+			SelectableByViewer = 0x4,	// 자체 규칙(IsSelectableByViewer): 숨김·안개·미탐지·선택 불가 타입 제외. 내 유닛은 안개·탐지 무관
 		};
 	}
 
