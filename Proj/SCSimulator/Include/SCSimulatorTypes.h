@@ -45,6 +45,25 @@ namespace SCSim
 	constexpr uint32_t kInvalidSpriteIndex = std::numeric_limits<uint32_t>::max();
 	constexpr uint32_t kInvalidUnitId = 0;
 
+	constexpr uint32_t kInvalidUnitIndex = std::numeric_limits<uint32_t>::max();
+	// unit_id_32: 하위 11비트 = 슬롯 인덱스 + 1 (0 = 무효), 상위 = 세대
+	// 결과는 OpenBW unit_t::index와 같음. 무효 ID거나 풀 범위를 벗어나면 kInvalidUnitIndex
+	constexpr uint32_t UnitIdToIndex(uint32_t unit_id)
+	{
+		const uint32_t index_plus_one = unit_id & 0x7FFu;
+		if (index_plus_one == 0)
+		{
+			return kInvalidUnitIndex;
+		}
+
+		const uint32_t index = index_plus_one - 1;
+		if (index >= static_cast<uint32_t>(kMaxUnits))
+		{
+			return kInvalidUnitIndex;
+		}
+		return index;
+	}
+
 	// image_t::modifier (images.dat "draw function"). 비트 플래그가 아닌 단일 상태값.
 	// 이름은 커뮤니티 명칭(PyMS 등) 기준, 괄호는 OpenBW 렌더러의 실제 처리
 	enum class ImageModifier : int32_t

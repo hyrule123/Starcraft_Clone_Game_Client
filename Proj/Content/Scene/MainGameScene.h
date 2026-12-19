@@ -4,8 +4,6 @@
 #include <array>
 #include <span>
 
-#include <Engine/ThirdParty/ankerl/unordered_dense.h>
-
 #include <Content/SCData/SCSelectionSystem.h>
 #include <Content/SCData/SCCommandSystem.h>
 
@@ -30,18 +28,22 @@ namespace sc
 
     class CameraMoveScript;
 
-    struct UnitEntry {
-        engine::weak_handle_ptr<SCUnitObj> object = {};
-        uint32_t serial = 0;
+    struct UnitSlot
+    {
+        // 현재는 SCUnitObj에 단순 데이터 캐싱만 해놓아서 그냥 여기에 바로 데이터를 써 놔도 되지만
+		// 차후 확장을 위해 SCUnitObj를 유지
+        engine::weak_handle_ptr<SCUnitObj> object = {};	// 슬롯이 처음 쓰일 때 생성, 이후 재사용
+        uint32_t id = SCSim::kInvalidUnitId;			// 현재 슬롯을 쓰는 유닛 ID (세대 포함)
+        uint32_t serial = 0;							// == unit_sync_serial_ 이면 살아 있음
     };
 
     struct SpriteSlot
     {
         engine::weak_handle_ptr<SCSpriteObj> object;	// 슬롯이 처음 쓰일 때 생성, 이후 계속 유지
         uint32_t serial = 0;				// 마지막으로 본 싱크 번호
-        uint32_t selected_serial = 0;	// == sprite_sync_serial_ 이면 선택됨
-        uint32_t selected_slot = 0;		// selected_serial이 유효할 때만 의미 있음 (Pool 인덱스)
-        uint32_t undetected_serial = 0;
+        uint32_t selected_serial = 0;	    // == sprite_sync_serial_ 이면 선택됨
+        uint32_t selected_slot = 0;		    // selected_serial이 유효할 때만 의미 있음 (Pool 인덱스)
+        uint32_t undetected_unit_serial = 0;	// unit_sync_serial_ 기준 (SyncUnits에서 마킹)
     };
 
     struct ImageSlot
@@ -80,7 +82,7 @@ namespace sc
         SCSim::Context* GetSCSimContext() const { return sc_sim_ctx_; }
     
         // 시스템용 조회 API
-        // unit_objects_ → SCUnit 캐시, 없으면 nullptr
+        // 살아 있는 유닛의 SCUnitObj 캐시 조회, 없으면 nullptr
         const SCSim::UnitData* GetUnitData(uint32_t unit_id) const;	
 
         SCSim::Player GetLocalPlayer() const { return local_player_; }
@@ -91,6 +93,9 @@ namespace sc
         void SyncMegatileStates();
 
         void UpdatePlayerInput();	// OnFrameStart 끝(싱크 이후)에서 호출
+
+        // ID → 슬롯 디코딩 + 생존 확인(id·serial). 무효·사망·세대 불일치면 nullptr
+        const UnitSlot* FindAliveUnitSlot(uint32_t unit_id) const;
 
     private:
         SCSim::Context* sc_sim_ctx_ = {};
@@ -106,15 +111,11 @@ namespace sc
         // 소유자: SCSim::Context, 이 클래스와 수명을 같이 하므로 에러 위험 없음
         std::span<const SCSim::SpriteTypeData> sprite_types_ = {};
         // =======================
-        
-        // ===== 매 프레임 =====
-        std::span<const SCSim::UnitData> sc_units_ = {};
-        // ====================
 #pragma endregion SNAPSHOTS
 
-        // Unit ID - UnitEntry pair 
-        uint32_t sync_serial_ = 0;
-        ankerl::unordered_dense::map<uint32_t, UnitEntry> unit_objects_ = {};
+        // 유닛 (슬롯 인덱스 = OpenBW unit_t::index)
+        uint32_t unit_sync_serial_ = 0;
+        std::array<UnitSlot, SCSim::kMaxUnits> unit_slots_ = {};
 
         // 스프라이트 이미지
         std::array<SpriteSlot, SCSim::kMaxSprites> sprite_slots_ = {};

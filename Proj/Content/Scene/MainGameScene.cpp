@@ -43,8 +43,6 @@
 #include <Content/GameObject/SCSelectionCircleObj.h>
 #include <Content/GameObject/SCHpBarObj.h>
 
-#include <Content/Script/SCUnit.h>
-
 #include <Content/HLSL/SCCommon.hlsli>
 
 #include <SCSimulator/Include/SCSimulatorAPI.h>
@@ -210,40 +208,8 @@ namespace sc
 		result = SCSim_SetAlliances(sc_sim_ctx_, SCSim::Player::_1, player_data_[static_cast<size_t>(SCSim::Player::_1)].alliances, static_cast<int32_t>(player_data_.size()));
 		ASSERT(result);
 
-
-		uint32_t unit_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::TerranMarine, SCSim::Player::_2, 2048, 2048);
-		int32_t selected = SCSim_Select(sc_sim_ctx_, SCSim::Player::_1, &unit_id, 1);
-		CHECK(selected != 0);
-		{
-			const SCSim::UnitData* units = nullptr;
-			int32_t n = SCSim_GetUnits(sc_sim_ctx_, &units);
-			// units[0..n)의 id, x, y, sprite_x, sprite_y 출력
-		}
-
-		{	// [테스트] action_select 다중 선택 검사 — 건물/유닛 순서
-			const uint32_t marine_a = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::HeroEdmundDukeTankMode, SCSim::Player::_1, 500, 500);
-			const uint32_t marine_b = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::HeroEdmundDukeTankMode, SCSim::Player::_2, 500, 500);
-
-			const uint32_t pylon_a = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ProtossPylon, SCSim::Player::_1, 700, 700);
-			const uint32_t pylon_b = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ProtossPylon, SCSim::Player::_1, 600, 200);
-
-			LOG("ids: marine_a={}, marine_b={}, pylon_a={}, pylon_b={}", marine_a, marine_b, pylon_a, pylon_b);
-
-			// 1. {유닛, 건물} → 예상 1
-			const uint32_t case1[] = { marine_a, pylon_a };
-			int32_t selected = SCSim_Select(sc_sim_ctx_, SCSim::Player::_1, case1, 2);
-			LOG("case1 {{unit, building}}: {}", selected);
-
-			// 2. {건물, 건물} → 예상 1
-			const uint32_t case2[] = { pylon_a, pylon_b };
-			selected = SCSim_Select(sc_sim_ctx_, SCSim::Player::_1, case2, 2);
-			LOG("case2 {{building, building}}: {}", selected);
-
-			// 3. {건물, 유닛, 유닛} → 예상 3 (혼합 선택)
-			const uint32_t case3[] = { pylon_a, marine_a, marine_b };
-			selected = SCSim_Select(sc_sim_ctx_, SCSim::Player::_1, case3, 3);
-			LOG("case3 {{building, unit, unit}}: {}", selected);
-		}
+		GameObject* misc_test_obj = AddGameObject<GameObject>();
+		CHECK(misc_test_obj->AddComponent("MiscTestScript"));
 
 #define SPAWN_MARINE 0
 #define SPAWN_WRAITH 0
@@ -453,6 +419,8 @@ namespace sc
 	{
 		Super::OnFrameStart();
 
+		//DEBUG_LOG("SC Frame Counter: {}", SCSim_GetCurrentFrame(sc_sim_ctx_));
+
 		if (engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kF9))
 		{
 			engine::SceneManager::GetInst().ChangeScene("SceneTransitionTestScene");
@@ -565,69 +533,108 @@ namespace sc
 		is_map_loaded_ = true;
 		return true;
 	}
+
 	const SCSim::UnitData* MainGameScene::GetUnitData(uint32_t unit_id) const
 	{
 		if (!is_map_loaded_) { return nullptr; }
 
-		const auto iter = unit_objects_.find(unit_id);
-		if (iter == unit_objects_.end()) { return nullptr; }
+		const UnitSlot* unit_slot = FindAliveUnitSlot(unit_id);
+		if (unit_slot == nullptr) { return nullptr; }
 
-		const SCUnitObj* unit_obj = iter->second.object.get();
+		const SCUnitObj* unit_obj = unit_slot->object.get();
 		if (unit_obj == nullptr) { return nullptr; }
 
-		return &(unit_obj->GetSCUnit()->GetSnapshot());
+		return &(unit_obj->GetSnapshot());
+	}
+
+	const UnitSlot* MainGameScene::FindAliveUnitSlot(uint32_t unit_id) const
+	{
+		const uint32_t slot_idx = SCSim::UnitIdToIndex(unit_id);
+		if (slot_idx == SCSim::kInvalidUnitIndex) { return nullptr; }
+
+		const UnitSlot& slot = unit_slots_[slot_idx];
+		if (slot.id != unit_id || slot.serial != unit_sync_serial_) { return nullptr; }
+
+		return &slot;
 	}
 
 	void MainGameScene::SyncUnits()
 	{
 		using namespace engine;
 
+		// 스냅샷은 이 함수 안에서만 사용 (내용은 다음 NextFrame / GetUnits 호출 전까지 유효)
 		const SCSim::UnitData* units = nullptr;
-		int32_t count = SCSim_GetUnits(sc_sim_ctx_, &units);
+		const int32_t count = SCSim_GetUnits(sc_sim_ctx_, &units);
 		CHECK_F(count >= 0, "SCSim_GetUnits failed: {}", SCSim_GetLastError());
-		sc_units_ = std::span(units, static_cast<size_t>(count));
+		const std::span unit_snapshots(units, static_cast<size_t>(count));
 
-		++sync_serial_;
-		
-		for (const SCSim::UnitData& snapshot : sc_units_)
+		++unit_sync_serial_;
+
+		const uint32_t local_bit = 1u << static_cast<uint32_t>(local_player_);
+
+		for (const SCSim::UnitData& snapshot : unit_snapshots)
 		{
-			UnitEntry& entry = unit_objects_[snapshot.id];
-			
-			SCUnitObj* unit_obj = entry.object.get();
-			if (unit_obj == nullptr)
+			// unit id -> slot index
+			const uint32_t slot_idx = SCSim::UnitIdToIndex(snapshot.id);
+			ASSERT(slot_idx != SCSim::kInvalidUnitIndex);
+			if (slot_idx == SCSim::kInvalidUnitIndex) { continue; }
+
+			UnitSlot& slot = unit_slots_[slot_idx];
+
+			// 없으면 새로 생성(동적 할당)
+			SCUnitObj* unit_obj = slot.object.get();
+			const bool already_exists = (unit_obj != nullptr);
+			if (!already_exists)
 			{
 				unit_obj = AddGameObject<SCUnitObj>();
-				unit_obj->SetUnitID(snapshot.id);
-				entry.object = unit_obj;
+				ASSERT(unit_obj);
+				slot.object = unit_obj;
 			}
-			ASSERT(unit_obj != nullptr);
 
-			// Serial Update
-			entry.serial = sync_serial_;
-
-			unit_obj->GetSCUnit()->SetSnapshot(snapshot);
-
-			const bool hidden = (snapshot.sprite_flags & SCSim::SpriteFlags::Hidden) != 0;
-
-			unit_obj->SetActive(!hidden);
-		}
-
-		// 이번에 못 본 유닛 = 죽었거나 사라짐
-		for (auto it = unit_objects_.begin(); it != unit_objects_.end(); ) 
-		{
-			if (it->second.serial != sync_serial_) {
-				if (SCUnitObj* obj = it->second.object.get()) 
-				{
-					obj->Destroy();
-				}
-				it = unit_objects_.erase(it);
-			}
-			else 
+			// 세대 변경 = 새 유닛이 슬롯을 재사용 (처음 생성 시에도 slot.id == 0이라 여기로 들어옴)
+			// 유닛 상태가 추가되면 리셋은 여기서 호출할 것. OnEnable은 세대 변경 신호가 아님
+			// (한 프레임에 여러 틱이 돌면 사망 → 재사용이 Disable 없이 일어날 수 있음)
+			if (slot.id != snapshot.id)
 			{
-				++it;
+				slot.id = snapshot.id;
+
+#ifndef NDEBUG
+				if (already_exists)
+				{
+					DEBUG_LOG("SyncUnits: Reusing existing unit object for id={}, frame={}", snapshot.id, SCSim_GetCurrentFrame(sc_sim_ctx_));
+				}
+#endif //NDEBUG
+			}
+
+			slot.serial = unit_sync_serial_;
+			unit_obj->SetSnapshot(snapshot);
+
+			// Active = 살아 있음. 숨김 여부는 snapshot.sprite_flags로 필요한 쪽이 판단
+			unit_obj->SetActive(true);
+
+			// 로컬 플레이어 기준 미탐지 적 클로킹 유닛 마킹 (SyncSprites에서 unit_sync_serial_과 비교)
+			const bool is_other = (snapshot.owner != static_cast<int32_t>(local_player_));
+			const bool is_cloaked = (snapshot.status_flags & (SCSim::UnitStatusFlags::Cloaked | SCSim::UnitStatusFlags::RequiresDetector)) != 0;
+			const bool is_undetected = (snapshot.detected_flags & local_bit) == 0;
+
+			if (is_other && is_cloaked && is_undetected)
+			{
+				ASSERT(snapshot.sprite_index < sprite_slots_.size());
+				sprite_slots_[snapshot.sprite_index].undetected_unit_serial = unit_sync_serial_;
 			}
 		}
-		
+
+		// 이번 싱크에서 못 본 슬롯 = 사망 → 비활성화 (오브젝트는 재사용)
+		for (UnitSlot& slot : unit_slots_)
+		{
+			if (slot.serial != unit_sync_serial_)
+			{
+				if (SCUnitObj* obj = slot.object.get())
+				{
+					obj->SetActive(false);
+				}
+			}
+		}
 	}
 
 	void MainGameScene::SyncSprites()
@@ -652,17 +659,17 @@ namespace sc
 			const uint32_t unit_id = selection[i];
 			ASSERT(unit_id != SCSim::kInvalidUnitId);
 
-			const auto iter = unit_objects_.find(unit_id);
-			if(iter == unit_objects_.end()) 
+			const UnitSlot* unit_slot = FindAliveUnitSlot(unit_id);
+			if (unit_slot == nullptr)
 			{
 				DEBUG_LOG("Unit Sync 맞춰지지 않음: unit_id={}", unit_id);
-				continue; 
+				continue;
 			}
-			
-			SCUnitObj* unit_obj = iter->second.object.get();
+
+			SCUnitObj* unit_obj = unit_slot->object.get();
 			ASSERT(unit_obj != nullptr); // SyncUnits 이후이므로 반드시 있어야 함
 
-			const SCSim::UnitData& unit_data = unit_obj->GetSCUnit()->GetSnapshot();
+			const SCSim::UnitData& unit_data = unit_obj->GetSnapshot();
 
 			ASSERT(unit_data.sprite_index < sprite_slots_.size());
 
@@ -674,27 +681,6 @@ namespace sc
 			// Unit ID만 기록, Serial은 아래에서 설정됨
 			SelectionSlot& circle_slot = selection_pool_[i];
 			circle_slot.unit_id = unit_id;
-		}
-
-		// 로컬 플레이어 기준 미탐지 적 클로킹 유닛 마킹
-		const uint32_t local_bit = 1u << static_cast<uint32_t>(local_player_);
-		for (const auto& [unit_id, entry] : unit_objects_)
-		{
-			SCUnitObj* unit_obj = entry.object.get();
-			
-			if (unit_obj == nullptr) { continue; }
-
-			const SCSim::UnitData& unit_data = unit_obj->GetSCUnit()->GetSnapshot();
-
-			const bool is_other = (unit_data.owner != static_cast<int32_t>(local_player_));
-			const bool is_cloaked = (unit_data.status_flags & (SCSim::UnitStatusFlags::Cloaked | SCSim::UnitStatusFlags::RequiresDetector)) != 0;
-			const bool is_undetected = (unit_data.detected_flags & local_bit) == 0;
-
-			if (is_other && is_cloaked && is_undetected)
-			{
-				ASSERT(unit_data.sprite_index < sprite_slots_.size());
-				sprite_slots_[unit_data.sprite_index].undetected_serial = sprite_sync_serial_;
-			}
 		}
 
 		// 보이는 스프라이트를 원작 그리기 순서로 정렬
@@ -771,8 +757,31 @@ namespace sc
 					circle_pending = false;
 				}
 
+				// 미탐지 시 Cloak 상태를 EnemyCloak로 변환 (원본은 SCImageObj, 변환값은 렌더러가 캐싱)
+				int32_t resolved_modifier = img_data.modifier;
+				if (sprt_slot.undetected_unit_serial == unit_sync_serial_)
+				{
+					switch (resolved_modifier)
+					{
+					case static_cast<int32_t>(SCSim::ImageModifier::Cloaking):
+						resolved_modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyCloaking);
+						break;
+					case static_cast<int32_t>(SCSim::ImageModifier::Cloaked):
+						resolved_modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyCloaked);
+						break;
+					case static_cast<int32_t>(SCSim::ImageModifier::Decloaking):
+						resolved_modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyDecloaking);
+						break;
+					default:
+						break;
+					}
+				}
+
 				//이번 이미지 order
-				const SCImageParam img_param = { .depth_key = MakeDepthKey(rank, order++), .player_color_idx = player_color_idx };
+				const SCImageParam img_param = {
+					.depth_key = MakeDepthKey(rank, order++),
+					.player_color_idx = player_color_idx,
+				};
 
 				ASSERT(img_data.index < image_slots_.size());
 				ImageSlot& img_slot = image_slots_[img_data.index];	// 슬롯 번호로 조회 (sparse)
@@ -792,28 +801,8 @@ namespace sc
 					img_obj->GetTransform()->SetParent(sprt_obj->GetTransform());
 				}
 
-				SCSim::ImageData resolved_img = img_data;
-				// 미탐지 시 Cloak 상태를 EnemyCloak로 변환
-				if (sprt_slot.undetected_serial == sprite_sync_serial_)
-				{
-					switch (resolved_img.modifier)
-					{
-					case static_cast<int32_t>(SCSim::ImageModifier::Cloaking):
-						resolved_img.modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyCloaking);
-						break;
-					case static_cast<int32_t>(SCSim::ImageModifier::Cloaked):
-						resolved_img.modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyCloaked);
-						break;
-					case static_cast<int32_t>(SCSim::ImageModifier::Decloaking):
-						resolved_img.modifier = static_cast<int32_t>(SCSim::ImageModifier::EnemyDecloaking);
-						break;
-					default:
-						break;
-					}
-				}
-
 				// 매 프레임 바뀌기 때문에 ApplySnapshot을 항상 호출해줘야 함
-				img_obj->ApplySnapshot(resolved_img, img_param);
+				img_obj->ApplySnapshot(img_data, img_param, resolved_modifier);
 				img_slot.serial = sprite_sync_serial_;
 				img_obj->SetActive(true);
 			}
@@ -849,13 +838,13 @@ namespace sc
 					sel.circle_drawn_serial = sprite_sync_serial_;
 				}
 
-				const auto iter = unit_objects_.find(sel.unit_id);
-				if (iter != unit_objects_.end())
+				const UnitSlot* unit_slot = FindAliveUnitSlot(sel.unit_id);
+				if (unit_slot != nullptr)
 				{
-					SCUnitObj* unit_obj = iter->second.object.get();
+					SCUnitObj* unit_obj = unit_slot->object.get();
 					ASSERT(unit_obj != nullptr);
 
-					const SCSim::UnitData& unit_data = unit_obj->GetSCUnit()->GetSnapshot();
+					const SCSim::UnitData& unit_data = unit_obj->GetSnapshot();
 					
 					// 무적이 아닐 때만 HP Bar 렌더링
 					if ((unit_data.status_flags & SCSim::UnitStatusFlags::Invincible) == 0)

@@ -147,6 +147,10 @@ namespace // Snapshot
         out = {};
         out.sprite_index = static_cast<uint32_t>(u->sprite->index);
         out.id = funcs.get_unit_id_32(u).raw_value;
+
+        // 공개 헤더의 UnitIdToIndex가 OpenBW ID 형식(get_unit_id_32: index + 1 | generation << 11)과 일치하는지 검증
+        assert(SCSim::UnitIdToIndex(out.id) == static_cast<uint32_t>(u->index));
+
         out.unit_type = static_cast<SCSim::UnitType>(u->unit_type->id);
         out.x = u->position.x;
         out.y = u->position.y;
@@ -1628,7 +1632,17 @@ namespace //type traits, OpenBW와 일치 검증
         static constexpr size_t value = N;
     };
 
+    // Unit 관련 데이터 검증
     static_assert(ContainerMaxSize<decltype(bwgame::state::units_container)>::value == static_cast<size_t>(SCSim::kMaxUnits));
+    // UnitIdToIndex: OpenBW unit_id_32 형식(하위 11비트 = index + 1, 상위 = 세대)
+    static_assert(static_cast<uint32_t>(SCSim::kMaxUnits) <= 0x7FFu, "슬롯 인덱스 + 1이 11비트 안에 들어가야 함");
+    static_assert(SCSim::UnitIdToIndex(SCSim::kInvalidUnitId) == SCSim::kInvalidUnitIndex);
+    static_assert(SCSim::UnitIdToIndex(1u) == 0u);                                                     // 인덱스 0, 세대 0
+    static_assert(SCSim::UnitIdToIndex(1u | (1u << 11)) == 0u);                                        // 세대 비트 무시
+    static_assert(SCSim::UnitIdToIndex(static_cast<uint32_t>(SCSim::kMaxUnits)) == static_cast<uint32_t>(SCSim::kMaxUnits) - 1u);   // 마지막 슬롯
+    static_assert(SCSim::UnitIdToIndex(static_cast<uint32_t>(SCSim::kMaxUnits) + 1u) == SCSim::kInvalidUnitIndex);                 // 풀 범위 밖
+    static_assert(SCSim::UnitIdToIndex(1u << 11) == SCSim::kInvalidUnitIndex);                          // 인덱스 비트 0 + 세대만 있음
+
     static_assert(ContainerMaxSize<decltype(bwgame::state::sprites_container)>::value == static_cast<size_t>(SCSim::kMaxSprites));
     static_assert(ContainerMaxSize<decltype(bwgame::state::images_container)>::value == static_cast<size_t>(SCSim::kMaxImages));
     using SelectionArray = decltype(bwgame::action_state::selection);

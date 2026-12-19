@@ -33,6 +33,11 @@ namespace sc
 		engine::Camera* cam = GetComponent<engine::Camera>();
 		ASSERT(cam);
 		cam_ = cam;
+
+		if (sc_clamp_bounds_.IsValid())
+		{
+			sc_cam_pos_ = sc_clamp_bounds_.GetCenter();
+		}
 	}
 
 	void CameraMoveScript::Update()

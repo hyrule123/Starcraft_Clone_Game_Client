@@ -21,7 +21,9 @@ namespace sc
 
 		virtual void Init() override;
 
-		void ApplySnapshot(const SCSim::ImageData& img_data, const SCImageParam& img_param);
+        // resolved_modifier
+        // 시점 변환을 거친 modifier (미탐지 클로킹 → EnemyCloak 계열). SyncSprites가 항상 채움
+		void ApplySnapshot(const SCSim::ImageData& snapshot, const SCImageParam& img_param, int32_t resolved_modifier);
 
     private:
 		SCSim::ImageData image_data_ = {};

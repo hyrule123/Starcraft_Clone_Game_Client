@@ -5,9 +5,6 @@
 
 namespace sc
 {
-    class SCUnit;
-    class SCUnitBehavior;
-
     class SCUnitObj :
         public engine::GameObject
     {
@@ -17,20 +14,10 @@ namespace sc
         SCUnitObj();
         virtual ~SCUnitObj() override;
 
-		virtual void Init() override;
-
-        void SetUnitID(uint32_t id) { unit_id_ = id; }
-        uint32_t GetUnitID() const { return unit_id_; }
-        SCUnit* GetSCUnit() const { return sc_unit_; }
+		void SetSnapshot(const SCSim::UnitData& snapshot) { unit_data_cache_ = snapshot; }
+		const SCSim::UnitData& GetSnapshot() const { return unit_data_cache_; }
 
     private:
-		SCUnitBehavior* GetSCUnitBehavior() const { return sc_unit_behavior_; }
-
-    private:
-        uint32_t unit_id_ = SCSim::kInvalidUnitId;
-		SCUnit* sc_unit_ = nullptr;
-		SCUnitBehavior* sc_unit_behavior_ = nullptr;
+		SCSim::UnitData unit_data_cache_ = {};
     };
 }
-
-
