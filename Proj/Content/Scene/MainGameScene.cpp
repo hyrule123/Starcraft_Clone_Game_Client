@@ -831,8 +831,18 @@ namespace sc
 
 					ASSERT(sel_obj);
 
+#ifndef NDEBUG
+					if (sel_obj->GetTransform()->GetParent() != sprt_obj->GetTransform())
+					{
+						DEBUG_LOG("SelectionCircle: 다른 부모로 SetParent 설정됨");
+					}
+#endif
+
+					// 선택 순서가 바뀌면 같은 풀 슬롯이 다른 스프라이트를 맡음 (같은 부모면 SetParent가 no-op)
+					sel_obj->GetTransform()->SetParent(sprt_obj->GetTransform());
+
 					// 맨 마지막에 enum 상수를 넣어 그룹별 색상 확인 가능
-					sel_obj->ApplySelection(sprt_data.x, sprt_data.y, sprt_type_data, circle_depth_key, GetSelectionColorGroup(sprt_data.owner, local_player_, player_data_[static_cast<size_t>(local_player_)]));
+					sel_obj->ApplySelection(sprt_type_data, circle_depth_key, GetSelectionColorGroup(sprt_data.owner, local_player_, player_data_[static_cast<size_t>(local_player_)]));
 
 					sel_obj->SetActive(true);
 					sel.circle_drawn_serial = sprite_sync_serial_;
@@ -862,10 +872,17 @@ namespace sc
 							}
 							ASSERT(hp_obj);
 
+#ifndef NDEBUG
+							if (hp_obj->GetTransform()->GetParent() != sprt_obj->GetTransform())
+							{
+								DEBUG_LOG("HpBar: 다른 부모로 SetParent 설정됨");
+							}
+#endif
+
+							hp_obj->GetTransform()->SetParent(sprt_obj->GetTransform());
+
 							hp_obj->ApplyHpBar(
 								{
-									.sprite_x = sprt_data.x,
-									.sprite_y = sprt_data.y,
 									.depth_key = MakeDepthKey(rank, hp_bar_order),
 									.sprite_type_data = sprt_type_data,
 									.unit_data = unit_data,

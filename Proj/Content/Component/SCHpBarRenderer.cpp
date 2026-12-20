@@ -1,6 +1,8 @@
 #include "Content/pch.h"
 #include "SCHpBarRenderer.h"
 
+#include <Engine/Game/Component/Transform.h>
+
 #include <Content/SCData/Constants.h>
 #include <Content/SCData/Image/SCSpriteCommon.h>
 
@@ -37,7 +39,12 @@ namespace sc
 		{
 		case kSCOpaquePassID:
 		{
-			args.block.Write(inst_cache_);
+			// 위치는 Transform이 원천: 월드 위치(= 스프라이트 위치 + 로컬 오프셋) → 바 좌상단 SC 좌표
+			SCHpBarInstance data = inst_cache_;
+			const float3 world_pos = GetTransform()->GetWorldPosition();
+			data.sc_lt_pos = WorldToScInt(world_pos.x, world_pos.y);
+
+			args.block.Write(data);
 		}
 		break;
 		default:

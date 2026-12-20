@@ -26,7 +26,7 @@ namespace sc
 		}
 
 
-		SCHpBarInstance BuildHpBarInstance(const SCHpBarObj::ApplyHpBarArgs& args, int32_t circle_frame_height)
+		SCHpBarInstance BuildHpBarInstance(const SCHpBarObj::ApplyHpBarArgs& args)
 		{
 			SCHpBarInstance data = {};
 
@@ -48,11 +48,6 @@ namespace sc
 			data.bar_flags |= has_energy ? kHpBarFlagEnergy : 0;
 
 			const int32_t width = static_cast<int32_t>(data.bar_width);
-			const int32_t height = static_cast<int32_t>(GetHpBarHeight(data.bar_flags));
-
-			// 원작: sprite->position + (0, vpos + frame.size.y / 2 + 8) 를 바 중심으로, 폭·높이 절반만큼 좌상단으로
-			const int32_t offset_y = args.sprite_type_data.selection_circle_vpos + circle_frame_height / 2 + 8;
-			data.sc_lt_pos = int2{ args.sprite_x - width / 2, args.sprite_y + offset_y - height / 2 };
 			
 			// unit_hp_percent: ceil
 			// max_visible_hp >= 1은 OpenBW 내부 구현이 보장 — 경계 계약은 아니므로 ASSERT 검사 진행
@@ -110,22 +105,29 @@ namespace sc
 		renderer_->SetMesh(resource_manager.GetImageMesh());
 		renderer_->SetMaterial(0, resource_manager.GetHpBarMaterial());
 	}
+
 	void SCHpBarObj::ApplyHpBar(const ApplyHpBarArgs& args)
 	{
+		const SCHpBarInstance inst = BuildHpBarInstance(args);
+
 		// 선택 원 GRP 프레임 0 높이 — 원작: selection_circle_vpos + frame.size.y / 2 + 8
 		const int32_t circle_image_type = SCSim::kImageTypeSelectionCircleBase + args.sprite_type_data.selection_circle;
 		const int32_t circle_frame_height = static_cast<int32_t>(
 			SCResourceManager::GetInst().GetSCImageLibrary().GetFrameRect(circle_image_type, 0).size.y);
 
-		const SCHpBarInstance inst = BuildHpBarInstance(args, circle_frame_height);
+		// 위치는 Transform이 원천: 로컬 = 스프라이트 기준 바 좌상단 오프셋 (부모 = SCSpriteObj, SyncSprites에서 SetParent)
+		// 렌더러가 월드 위치에서 sc_lt_pos를 만듦 → 그리기·컬링이 같은 값을 봄
+		// 원작: sprite->position + (0, vpos + frame.size.y / 2 + 8) 를 바 중심으로, 폭·높이 절반만큼 좌상단으로
+		const int32_t width = static_cast<int32_t>(inst.bar_width);
+		const int32_t height = static_cast<int32_t>(GetHpBarHeight(inst.bar_flags));
+		const int32_t offset_y = args.sprite_type_data.selection_circle_vpos + circle_frame_height / 2 + 8;
 
-		// Transform은 컬링 전용 — 그리기 위치는 inst.sc_lt_pos (같은 값에서 설정, 이 함수가 유일한 기록 지점)
-		const float2 pos = ScIntToWorld(inst.sc_lt_pos.x, inst.sc_lt_pos.y);
-		const float3 world_pos = { pos.x, pos.y, kSpriteDefaultZ };	// 루트 오브젝트라 로컬 = 월드
+		const float2 offset = ScIntToWorld(-width / 2, offset_y - height / 2);
+		const float3 local_pos = { offset.x, offset.y, 0.0f };	// z는 부모(kSpriteDefaultZ)를 따름
 		engine::Transform* transform = GetTransform();
-		if (transform->GetLocalPosition() != world_pos)
+		if (transform->GetLocalPosition() != local_pos)
 		{
-			transform->SetLocalPosition(world_pos);
+			transform->SetLocalPosition(local_pos);
 		}
 
 		// Renderer에 데이터 전송
