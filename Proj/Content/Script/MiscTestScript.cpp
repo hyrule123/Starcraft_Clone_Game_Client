@@ -31,7 +31,7 @@ namespace sc
 			SCSim::Context* ctx = scene->GetSCSimContext();
 			ASSERT(ctx);
 
-			uint32_t unit_id = SCSim_CreateUnit(ctx, SCSim::UnitType::ZergQueen, SCSim::Player::_1, 2048, 2048);
+			uint32_t unit_id = SCSim_CreateUnit(ctx, SCSim::UnitType::TerranScienceVessel, SCSim::Player::_1, 2048, 2048);
 
 			if (unit_id == SCSim::kInvalidUnitId)
 			{
@@ -39,7 +39,7 @@ namespace sc
 			}
 			else
 			{
-				DEBUG_LOG("Created ZergQueen with ID: {}", unit_id);
+				DEBUG_LOG("Created TerranScienceVessel with ID: {}", unit_id);
 			}
 
 			return;

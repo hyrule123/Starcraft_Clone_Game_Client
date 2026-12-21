@@ -15,11 +15,11 @@ uint main(ImageVSOutput input) : SV_TARGET
 	}
 	else if (input.modifier == kModifierSelectionCircle)
 	{
-		// 원작(OpenBW 람다와 동일): 0~7만 치환, 나머지는 원본 그대로
+		// 원작: GRP 값 1~8 → tselect 그룹 0~7 (0은 투명), 나머지는 원본 그대로
 		// player_color_idx = tselect 관계 그룹 번호 (SCSelectionCircleObj에서 설정)
-		if (sampled.x < 8)
+		if (1 <= sampled.x && sampled.x <= 8)
 		{
-			return g_common_palettes[kPaletteTSelectOffset + input.player_color_idx * 8 + sampled.x];
+			return g_common_palettes[kPaletteTSelectOffset + input.player_color_idx * 8 + (sampled.x - 1)];
 		}
 		return sampled.x;
 	}
