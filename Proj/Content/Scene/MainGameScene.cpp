@@ -228,8 +228,8 @@ namespace sc
 				uint32_t test_id = SCSim::kInvalidUnitId;
 				// 마린 충돌 폭(17px)보다 촘촘하게 → 스프라이트가 같은 y에서 겹치도록. 밀려나면 y가 달라질 수 있음
 				constexpr int32_t kSpacingX = 8;
-				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::TerranMarine, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
-				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				test_id = SCSim_Debug_CreateUnit(sc_sim_ctx_, SCSim::UnitType::TerranMarine, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 			}
 		}
 #endif //SPAWN_MARINE
@@ -244,8 +244,8 @@ namespace sc
 			for (int32_t i = 0; i < kTestCount; ++i)
 			{
 				uint32_t test_id = SCSim::kInvalidUnitId;
-				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::TerranWraith, SCSim::Player::_2, kBaseX, kBaseY);
-				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				test_id = SCSim_Debug_CreateUnit(sc_sim_ctx_, SCSim::UnitType::TerranWraith, SCSim::Player::_2, kBaseX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 			}
 		}
 #endif //SPAWN_WRAITH
@@ -261,8 +261,8 @@ namespace sc
 			for (int32_t i = 0; i < kTestCount; ++i)
 			{
 				uint32_t test_id = SCSim::kInvalidUnitId;
-				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ProtossDarkTemplar, SCSim::Player::_2, kBaseX, kBaseY);
-				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				test_id = SCSim_Debug_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ProtossDarkTemplar, SCSim::Player::_2, kBaseX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 				dt_ids.push_back(test_id);
 			}
 
@@ -281,8 +281,8 @@ namespace sc
 			{
 				uint32_t test_id = SCSim::kInvalidUnitId;
 				constexpr int32_t kSpacingX = 8;
-				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ZergUltralisk, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
-				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				test_id = SCSim_Debug_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ZergUltralisk, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 			}
 		}
 #endif //SPAWN_ULTRALISK
@@ -297,8 +297,8 @@ namespace sc
 			{
 				uint32_t test_id = SCSim::kInvalidUnitId;
 				constexpr int32_t kSpacingX = 8;
-				test_id = SCSim_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ZergZergling, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
-				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				test_id = SCSim_Debug_CreateUnit(sc_sim_ctx_, SCSim::UnitType::ZergZergling, SCSim::Player::_1, kBaseX + i * kSpacingX, kBaseY);
+				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 			}
 		}
 #endif //SPAWN_ZERGLING
@@ -442,6 +442,20 @@ namespace sc
 		acc_delta_time_ += engine::TimeManager::GetInst().GetDeltaTime();
 		while (acc_delta_time_ >= sc::kFrameTime)
 		{
+#ifndef NDEBUG
+			for (uint32_t i = static_cast<uint32_t>(SCSim::Player::_1); i < SCSim::kMaxActionPlayers; ++i)
+			{
+				const uint32_t order_count = SCSim_Debug_GetCommandQueueCount(sc_sim_ctx_, static_cast<SCSim::Player>(i));
+
+				ASSERT(order_count != SCSim::kInvalidSize);
+
+				if (0 < order_count)
+				{
+					LOG("Player {} has queued command(s) - count: {}", i, order_count);
+				}
+			}
+#endif // NDEBUG
+
 			acc_delta_time_ -= sc::kFrameTime;
 			bool result = SCSim_NextFrame(sc_sim_ctx_);
 			CHECK_F(result, "Failed to advance simulation to the next frame: {}", SCSim_GetLastError());

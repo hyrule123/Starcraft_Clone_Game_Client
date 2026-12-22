@@ -60,8 +60,8 @@ namespace sc
 	void SCSelectionSystem::SelectByClick(uint32_t unit_id)
 	{
 		if (unit_id == SCSim::kInvalidUnitId) { return; }
-		int32_t count = SCSim_Select(owner_scene_->GetSCSimContext(), owner_scene_->GetLocalPlayer(), &unit_id, 1);
-		CHECK_F(0 <= count, "Select Failed: {}", SCSim_GetLastError());
+		const bool queued = SCSim_Select(owner_scene_->GetSCSimContext(), owner_scene_->GetLocalPlayer(), &unit_id, 1);
+		CHECK_F(queued, "SCSim_Select failed: {}", SCSim_GetLastError());
 	}
 
 	void SCSelectionSystem::SelectByRect(int2 sc_min, int2 sc_max)
@@ -131,8 +131,8 @@ namespace sc
 			selection.push_back(single);
 		}
 
-		const int32_t selected = SCSim_Select(sc_ctx, local_player, selection.data(), static_cast<int32_t>(selection.size()));
-		CHECK_F(0 <= selected, "SCSim_Select failed: {}", SCSim_GetLastError());	// 0개 선택은 정상
+		const bool queued = SCSim_Select(sc_ctx, local_player, selection.data(), static_cast<int32_t>(selection.size()));
+		CHECK_F(queued, "SCSim_Select failed: {}", SCSim_GetLastError());
 	}
 
 	void SCSelectionSystem::DrawDragBox(int2 drag_to) const

@@ -21,7 +21,7 @@ namespace sc
 
 		if (result == false)
 		{
-			DEBUG_LOG("SCSim_RightClick rejected: {}", SCSim_GetLastError());
+			DEBUG_LOG("SCSim_RightClick not queued: {}", SCSim_GetLastError());
 		}
 	}
 }

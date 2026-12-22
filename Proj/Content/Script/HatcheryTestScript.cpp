@@ -48,8 +48,8 @@ namespace sc
 		const bool resources_set = SCSim_Debug_SetResources(sim_ctx_, kTestPlayer, kTestMinerals, 0);
 		CHECK_F(resources_set, "HatcheryTestScript: SCSim_Debug_SetResources failed: {}", SCSim_GetLastError());
 
-		drone_id_ = SCSim_CreateUnit(sim_ctx_, SCSim::UnitType::ZergDrone, kTestPlayer, kDroneSpawnX, kDroneSpawnY);
-		CHECK_F(drone_id_ != SCSim::kInvalidUnitId, "HatcheryTestScript: SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+		drone_id_ = SCSim_Debug_CreateUnit(sim_ctx_, SCSim::UnitType::ZergDrone, kTestPlayer, kDroneSpawnX, kDroneSpawnY);
+		CHECK_F(drone_id_ != SCSim::kInvalidUnitId, "HatcheryTestScript: SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 	}
 
 	void HatcheryTestScript::Update()
@@ -62,8 +62,8 @@ namespace sc
 		}
 
 		// 다른 테스트 스크립트가 선택을 바꿨을 수 있으므로 명령 직전에 다시 선택 (SCSim_Build는 단일 선택 필수)
-		const int32_t selected = SCSim_Select(sim_ctx_, kTestPlayer, &drone_id_, 1);
-		if (selected != 1)
+		const bool selected = SCSim_Select(sim_ctx_, kTestPlayer, &drone_id_, 1);
+		if (selected == false)
 		{
 			LOG("HatcheryTestScript: 드론 선택 실패: {}", SCSim_GetLastError());
 			return;

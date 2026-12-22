@@ -42,6 +42,7 @@ namespace SCSim
 	constexpr int32_t kMaxImages = 5000;		// OpenBW images_container 상한
 	constexpr int32_t kMaxSpriteTypes = 517;
 
+	constexpr uint32_t kInvalidSize = std::numeric_limits<uint32_t>::max();
 	constexpr uint32_t kInvalidSpriteIndex = std::numeric_limits<uint32_t>::max();
 	constexpr uint32_t kInvalidUnitId = 0;
 

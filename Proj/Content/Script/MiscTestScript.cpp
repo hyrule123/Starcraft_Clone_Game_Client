@@ -31,11 +31,11 @@ namespace sc
 			SCSim::Context* ctx = scene->GetSCSimContext();
 			ASSERT(ctx);
 
-			uint32_t unit_id = SCSim_CreateUnit(ctx, SCSim::UnitType::TerranScienceVessel, SCSim::Player::_1, 2048, 2048);
+			uint32_t unit_id = SCSim_Debug_CreateUnit(ctx, SCSim::UnitType::TerranScienceVessel, SCSim::Player::_1, 2048, 2048);
 
 			if (unit_id == SCSim::kInvalidUnitId)
 			{
-				DEBUG_LOG("SCSim_CreateUnit failed: {}", SCSim_GetLastError());
+				DEBUG_LOG("SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 			}
 			else
 			{

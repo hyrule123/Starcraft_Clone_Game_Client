@@ -14,6 +14,60 @@
 #include <limits>
 #include <cassert>
 #include <algorithm>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace // Command
+{
+    // 플레이어 명령. API 함수가 값 검사 후 큐에 넣고, SCSim_NextFrame이 다음 틱 시작 시점에 적용
+    // 유닛은 포인터가 아니라 ID로 보관 (적용 시점에 조회)
+    struct SelectCommand
+    {
+        std::array<uint32_t, SCSim::kMaxSelection> unit_ids = {};
+        int32_t count = 0;
+    };
+
+    struct OrderCommand
+    {
+        SCSim::OrderType order_type = {};
+        int32_t x = 0;
+        int32_t y = 0;
+        uint32_t target_unit_id = SCSim::kInvalidUnitId;
+        SCSim::UnitType target_unit_type = SCSim::UnitType::None;
+        bool queue = false;     // 유닛별 오더 예약(Shift). 명령 큐와는 별개
+    };
+
+    struct RightClickCommand
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        uint32_t target_unit_id = SCSim::kInvalidUnitId;
+        SCSim::UnitType target_unit_type = SCSim::UnitType::None;
+        bool queue = false;     // 유닛별 오더 예약(Shift). 명령 큐와는 별개
+    };
+
+    struct BuildCommand
+    {
+        SCSim::OrderType order_type = {};
+        SCSim::UnitType unit_type = SCSim::UnitType::None;
+        uint32_t tile_x = 0;
+        uint32_t tile_y = 0;
+    };
+
+    struct LiftoffCommand
+    {};
+
+    struct SetAlliancesCommand
+    {
+        std::array<int, static_cast<size_t>(SCSim::Player::kCount)> alliances = {};
+    };
+
+    using Command = std::variant<SelectCommand, OrderCommand, RightClickCommand, BuildCommand, LiftoffCommand, SetAlliancesCommand>;
+
+    // 플레이어(0~7)별 큐. 네트워크로 확장해도 적용 순서가 PC마다 같도록 도착 순서가 아니라 플레이어 번호 순으로 적용
+    using CommandQueues = std::array<std::vector<Command>, SCSim::kMaxActionPlayers>;
+}  // namespace
 
 // 헤더에서 전역으로 선언했으므로 정의도 전역
 struct SCSim::Context
@@ -24,6 +78,8 @@ struct SCSim::Context
     bwgame::action_state action_st;
     bool map_loaded = false;
     bool broken = false;
+
+    CommandQueues command_queues = {};  // 다음 NextFrame에서 적용할 명령
 
     std::array<SCSim::UnitData, SCSim::kMaxUnits> units{};  // GetUnits 결과 버퍼
 
@@ -409,6 +465,143 @@ namespace // Picking
     }
 }  // namespace
 
+namespace // Command 접수, 적용
+{
+    // 맵 밖 좌표 검사. OpenBW action_* 함수도 맵 밖이면 거부하므로 접수 단계에서 먼저 거름
+    bool CheckMapPosition(const SCSim::Context* ctx, int32_t x, int32_t y, const char* func_name)
+    {
+        const auto& game = *ctx->sim.st().game;
+        if (x < 0 || y < 0 ||
+            game.map_width <= static_cast<size_t>(x) || game.map_height <= static_cast<size_t>(y))
+        {
+            SetError(std::string(func_name) + ": position (" + std::to_string(x) + ", " + std::to_string(y) +
+                ") is out of map bounds");
+            return false;
+        }
+        return true;
+    }
+
+    // None(대상 타입 없음)도 허용
+    bool CheckTargetUnitType(SCSim::UnitType target_unit_type, const char* func_name)
+    {
+        const int32_t value = static_cast<int32_t>(target_unit_type);
+        if (value < 0 || value > static_cast<int32_t>(SCSim::UnitType::None))
+        {
+            SetError(std::string(func_name) + ": invalid target_unit_type " + std::to_string(value));
+            return false;
+        }
+        return true;
+    }
+
+    // owner 범위는 호출부에서 CheckActionPlayerRange로 보장
+    bool PushCommand(SCSim::Context* ctx, SCSim::Player owner, Command&& command, const char* func_name)
+    {
+        try
+        {
+            ctx->command_queues[static_cast<size_t>(owner)].push_back(std::move(command));
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            SetError(std::string(func_name) + ": " + e.what());
+        }
+        catch (...)
+        {
+            SetError(std::string(func_name) + ": unknown exception");
+        }
+        return false;   // 시뮬레이션 상태를 건드리지 않았으므로 broken 처리 안 함
+    }
+
+    // None(228)은 OpenBW get_unit_type이 예외를 던지므로 조회하지 않음
+    const bwgame::unit_type_t* FindTargetUnitType(const bwgame::action_functions& funcs, SCSim::UnitType unit_type)
+    {
+        if (unit_type == SCSim::UnitType::None)
+        {
+            return nullptr;
+        }
+        return funcs.get_unit_type(static_cast<bwgame::UnitTypes>(unit_type));
+    }
+
+    // ---- ApplyCommand ----
+    // 시뮬레이션이 거부한 명령(action_*가 false 반환)은 OpenBW 리플레이·네트워크 처리와 같이 버림
+    // 대상 유닛이 그 사이 사라졌으면 get_unit이 nullptr을 반환 → OpenBW read_action처럼 대상 없는 명령으로 진행
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const SelectCommand& command)
+    {
+        // OpenBW selection 원소와 같은 타입 (용량 kMaxSelection). count 상한은 접수 시 보장
+        decltype(bwgame::action_state::selection)::value_type units;
+        for (int32_t i = 0; i < command.count; ++i)
+        {
+            units.push_back(funcs.get_unit(bwgame::unit_id_32(command.unit_ids[static_cast<size_t>(i)])));  // 사망·세대 불일치면 nullptr
+        }
+
+        // 정제는 Content 책임. OpenBW는 nullptr·핵미사일·숨김 유닛만 거르고,
+        // 다중 선택 검사는 두 번째 원소부터만 적용함 (첫 원소가 건물이면 혼합 선택이 생길 수 있음)
+        funcs.action_select(owner, units);
+    }
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const OrderCommand& command)
+    {
+        const bwgame::order_type_t* order = funcs.get_order_type(static_cast<bwgame::Orders>(command.order_type));
+        bwgame::unit_t* target = funcs.get_unit(bwgame::unit_id_32(command.target_unit_id));    // kInvalidUnitId면 nullptr
+        const bwgame::unit_type_t* target_type = FindTargetUnitType(funcs, command.target_unit_type);
+        funcs.action_order(owner, order, { command.x, command.y }, target, target_type, command.queue);
+    }
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const RightClickCommand& command)
+    {
+        bwgame::unit_t* target = funcs.get_unit(bwgame::unit_id_32(command.target_unit_id));    // kInvalidUnitId면 nullptr
+        const bwgame::unit_type_t* target_type = FindTargetUnitType(funcs, command.target_unit_type);
+        funcs.action_default_order(owner, { command.x, command.y }, target, target_type, command.queue);
+    }
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const BuildCommand& command)
+    {
+        const bwgame::order_type_t* order = funcs.get_order_type(static_cast<bwgame::Orders>(command.order_type));
+        const bwgame::unit_type_t* type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(command.unit_type));
+        const bwgame::xy_t<size_t> tile_pos(static_cast<size_t>(command.tile_x), static_cast<size_t>(command.tile_y));
+        funcs.action_build(owner, order, type, tile_pos);   // 단일 선택 여부는 action_build가 검사
+    }
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const LiftoffCommand&)
+    {
+        const bwgame::unit_t* u = funcs.get_single_selected_unit(owner);
+        if (!u)
+        {
+            return;
+        }
+        // 게임 규칙 검사: action_liftoff는 통과시키지만 다음 프레임 order_BuildingLiftoff가 조용히 무시하는 경우
+        if (!funcs.ut_flying_building(u) || !funcs.u_grounded_building(u))
+        {
+            return;
+        }
+        // 원작 Lift 액션의 좌표 = 건물 자신의 위치
+        const bwgame::xy pos = u->sprite->position;
+        funcs.action_liftoff(owner, pos);
+    }
+
+    void ApplyCommand(bwgame::action_functions& funcs, int owner, const SetAlliancesCommand& command)
+    {
+        funcs.action_set_alliances(owner, command.alliances);
+    }
+
+    // 쌓인 명령을 플레이어 0→7, 플레이어 안에서는 접수 순서대로 적용하고 비움
+    // 도중에 예외가 나면 일부만 적용된 상태 → 호출부에서 broken 처리
+    void ApplyCommands(bwgame::action_functions& funcs, CommandQueues& queues)
+    {
+        int owner = 0;
+        for (std::vector<Command>& queue : queues)
+        {
+            for (const Command& command : queue)
+            {
+                std::visit([&funcs, owner](const auto& c) { ApplyCommand(funcs, owner, c); }, command);
+            }
+            queue.clear();  // 용량은 유지
+            ++owner;
+        }
+    }
+}  // namespace
+
 extern "C" {
     const char* SCSim_GetLastError() 
     {
@@ -542,87 +735,6 @@ extern "C" {
         return SCSim::kMaxSpriteTypes;
     }
 
-    uint32_t SCSim_CreateUnit(SCSim::Context* ctx, SCSim::UnitType unit_type, SCSim::Player owner, int32_t x, int32_t y)
-    {
-        if (!CheckContext(ctx, "SCSim_CreateUnit"))
-        {
-            return SCSim::kInvalidUnitId;
-        }
-        if (static_cast<int32_t>(unit_type) < 0 ||
-            static_cast<int32_t>(unit_type) >= static_cast<int32_t>(SCSim::UnitType::kCount))
-        {
-            SetError("SCSim_CreateUnit: invalid unit_type " + std::to_string(static_cast<int32_t>(unit_type)));
-            return SCSim::kInvalidUnitId;
-        }
-        if (!CheckPlayerRange(owner, "SCSim_CreateUnit"))
-        {
-            return SCSim::kInvalidUnitId;
-        }
-
-        auto& st = ctx->sim.st();
-        bwgame::action_functions funcs(st, ctx->action_st);
-        const bwgame::unit_type_t* type = nullptr;
-
-        // 1단계: 타입 조회와 사전 검사. 상태를 건드리지 않으므로 실패해도 broken 아님
-        try
-        {
-            type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(unit_type));
-
-            // trigger_create_unit이 last_error 없이 조용히 nullptr을 반환하는 경로를 미리 막음
-            constexpr int kStareditPlaceable = 2;
-            if ((type->staredit_availability_flags & kStareditPlaceable) == 0)
-            {
-                SetError("SCSim_CreateUnit: unit type " + std::to_string(static_cast<int32_t>(unit_type)) +
-                    " is not placeable");
-                return SCSim::kInvalidUnitId;
-            }
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_CreateUnit: ") + e.what());
-            return SCSim::kInvalidUnitId;
-        }
-        catch (...)
-        {
-            SetError("SCSim_CreateUnit: unknown exception");
-            return SCSim::kInvalidUnitId;
-        }
-
-        // 2단계: 실제 생성. 도중 예외는 절반만 진행된 상태일 수 있으므로 broken
-        try
-        {
-            st.last_error = 0;  // 이전 실패의 흔적 제거
-            bwgame::unit_t* u = funcs.trigger_create_unit(type, { x, y }, static_cast<int>(owner));
-
-            if (!u)
-            {
-                const char* reason = DescribeBWError(st.last_error);
-                if (!reason)
-                {
-                    // last_error 없는 실패: 건물 배치 불가 또는 place_completed_unit 실패(유닛은 kill_unit 처리됨)
-                    reason = funcs.ut_building(type)
-                        ? "building placement blocked or no space"
-                        : "no space to place unit";
-                }
-                SetError(std::string("SCSim_CreateUnit: ") + reason);
-                return SCSim::kInvalidUnitId;
-            }
-
-            return funcs.get_unit_id_32(u).raw_value;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_CreateUnit: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_CreateUnit: unknown exception");
-        }
-
-        ctx->broken = true;
-        return SCSim::kInvalidUnitId;
-    }
-
     bool SCSim_NextFrame(SCSim::Context* ctx) {
         if (!CheckContext(ctx, "SCSim_NextFrame")) {
             return false;
@@ -630,6 +742,7 @@ extern "C" {
 
         try {
             bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
+            ApplyCommands(funcs, ctx->command_queues);  // OpenBW와 같은 순서: 명령 적용 → 틱 진행
             funcs.next_frame();
             return true;
         }
@@ -652,60 +765,31 @@ extern "C" {
         return static_cast<int32_t>(ctx->sim.st().current_frame);
     }
 
-    int32_t SCSim_Select(SCSim::Context* ctx, SCSim::Player owner, const uint32_t* unit_ids, int32_t count)
+    bool SCSim_Select(SCSim::Context* ctx, SCSim::Player owner, const uint32_t* unit_ids, int32_t count)
     {
         if (!CheckContext(ctx, "SCSim_Select"))
         {
-            return -1;
+            return false;
         }
         if (!CheckActionPlayerRange(owner, "SCSim_Select"))
         {
-            return -1;
+            return false;
         }
         if (count < 0 || count > SCSim::kMaxSelection)
         {
             SetError("SCSim_Select: count must be 0~" + std::to_string(SCSim::kMaxSelection));
-            return -1;
+            return false;
         }
         if (count > 0 && !unit_ids)
         {
             SetError("SCSim_Select: unit_ids is null");
-            return -1;
+            return false;
         }
 
-        try
-        {
-            bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
-            const int owner_int = static_cast<int>(owner);
-
-            // OpenBW selection 원소와 같은 타입 (용량 kMaxSelection). count 상한은 위에서 보장
-            decltype(ctx->action_st.selection)::value_type units;
-            for (const uint32_t* it = unit_ids; it != unit_ids + count; ++it)
-            {
-                units.push_back(funcs.get_unit(bwgame::unit_id_32(*it)));  // 사망·세대 불일치면 nullptr
-            }
-
-            // 정제는 Content 책임. OpenBW는 nullptr·핵미사일·숨김 유닛만 거르고,
-            // 다중 선택 검사는 두 번째 원소부터만 적용함 (첫 원소가 건물이면 혼합 선택이 생길 수 있음)
-            funcs.action_select(owner_int, units);
-
-            int32_t selected = 0;
-            for (bwgame::unit_t* u : funcs.selected_units(owner_int))
-            {
-                (void)u;
-                ++selected;
-            }
-            return selected;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Select: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_Select: unknown exception");
-        }
-        return -1;  // 선택 목록만 건드리므로 broken 처리 안 함
+        SelectCommand command = {};
+        std::copy_n(unit_ids, count, command.unit_ids.begin());
+        command.count = count;
+        return PushCommand(ctx, owner, command, "SCSim_Select");
     }
 
     int32_t SCSim_GetSelection(SCSim::Context* ctx, SCSim::Player owner, const uint32_t** out_unit_ids)
@@ -832,78 +916,30 @@ extern "C" {
             return false;
         }
 
-        // 범위 검사. OpenBW 예외에 맡기면 메시지가 내부 문구가 되므로 직접 거름
+        // 적용 시점의 OpenBW 예외는 broken으로 이어지므로 범위는 여기서 모두 거름
         const int32_t order_value = static_cast<int32_t>(order_type);
         if (order_value < 0 || order_value >= static_cast<int32_t>(SCSim::OrderType::kCount))
         {
             SetError("SCSim_Order: invalid order_type " + std::to_string(order_value));
             return false;
         }
-        const int32_t target_type_value = static_cast<int32_t>(target_unit_type);
-        if (target_type_value < 0 || target_type_value > static_cast<int32_t>(SCSim::UnitType::None))
+        if (!CheckTargetUnitType(target_unit_type, "SCSim_Order"))
         {
-            SetError("SCSim_Order: invalid target_unit_type " + std::to_string(target_type_value));
+            return false;
+        }
+        if (!CheckMapPosition(ctx, x, y, "SCSim_Order"))
+        {
             return false;
         }
 
-        bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
-        const bwgame::order_type_t* order = nullptr;
-        bwgame::unit_t* target = nullptr;
-        const bwgame::unit_type_t* target_type = nullptr;
-
-        // 1단계: 인자 해석. 상태를 건드리지 않으므로 실패해도 broken 아님
-        try
-        {
-            order = funcs.get_order_type(static_cast<bwgame::Orders>(order_type));
-
-            if (target_unit_id != SCSim::kInvalidUnitId)
-            {
-                target = funcs.get_unit(bwgame::unit_id_32(target_unit_id));
-                if (!target)
-                {
-                    SetError("SCSim_Order: target unit not found " + std::to_string(target_unit_id));
-                    return false;
-                }
-            }
-
-            // None(228)은 OpenBW get_unit_type이 예외를 던지므로 조회하지 않음
-            if (target_unit_type != SCSim::UnitType::None)
-            {
-                target_type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(target_unit_type));
-            }
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Order: ") + e.what());
-            return false;
-        }
-        catch (...)
-        {
-            SetError("SCSim_Order: unknown exception");
-            return false;
-        }
-
-        // 2단계: 실제 명령. 도중 실패 시 일부 유닛만 명령을 받았을 수 있음
-        try
-        {
-            if (!funcs.action_order(static_cast<int>(owner), order, { x, y }, target, target_type, queue))
-            {
-                SetError("SCSim_Order: order rejected by simulation");
-                return false;
-            }
-            return true;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Order: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_Order: unknown exception");
-        }
-
-        ctx->broken = true;
-        return false;
+        OrderCommand command = {};
+        command.order_type = order_type;
+        command.x = x;
+        command.y = y;
+        command.target_unit_id = target_unit_id;
+        command.target_unit_type = target_unit_type;
+        command.queue = queue;
+        return PushCommand(ctx, owner, command, "SCSim_Order");
     }
 
     bool SCSim_RightClick(SCSim::Context* ctx, SCSim::Player owner, int32_t x, int32_t y,
@@ -917,69 +953,22 @@ extern "C" {
         {
             return false;
         }
-
-        const int32_t target_type_value = static_cast<int32_t>(target_unit_type);
-        if (target_type_value < 0 || target_type_value > static_cast<int32_t>(SCSim::UnitType::None))
+        if (!CheckTargetUnitType(target_unit_type, "SCSim_RightClick"))
         {
-            SetError("SCSim_RightClick: invalid target_unit_type " + std::to_string(target_type_value));
+            return false;
+        }
+        if (!CheckMapPosition(ctx, x, y, "SCSim_RightClick"))
+        {
             return false;
         }
 
-        bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
-        bwgame::unit_t* target = nullptr;
-        const bwgame::unit_type_t* target_type = nullptr;
-
-        // 1단계: 인자 해석. 상태를 건드리지 않으므로 실패해도 broken 아님
-        try
-        {
-            if (target_unit_id != SCSim::kInvalidUnitId)
-            {
-                target = funcs.get_unit(bwgame::unit_id_32(target_unit_id));
-                if (!target)
-                {
-                    SetError("SCSim_RightClick: target unit not found " + std::to_string(target_unit_id));
-                    return false;
-                }
-            }
-
-            // None(228)은 OpenBW get_unit_type이 예외를 던지므로 조회하지 않음
-            if (target_unit_type != SCSim::UnitType::None)
-            {
-                target_type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(target_unit_type));
-            }
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_RightClick: ") + e.what());
-            return false;
-        }
-        catch (...)
-        {
-            SetError("SCSim_RightClick: unknown exception");
-            return false;
-        }
-
-        // 2단계: 실제 명령. 도중 실패 시 일부 유닛만 명령을 받았을 수 있음
-        try
-        {
-            if (!funcs.action_default_order(static_cast<int>(owner), { x, y }, target, target_type, queue))
-            {
-                SetError("SCSim_RightClick: order rejected by simulation");
-                return false;
-            }
-            return true;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_RightClick: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_RightClick: unknown exception");
-        }
-
-        ctx->broken = true;
-        return false;
+        RightClickCommand command = {};
+        command.x = x;
+        command.y = y;
+        command.target_unit_id = target_unit_id;
+        command.target_unit_type = target_unit_type;
+        command.queue = queue;
+        return PushCommand(ctx, owner, command, "SCSim_RightClick");
     }
 
     bool SCSim_Build(SCSim::Context* ctx, SCSim::Player owner, SCSim::OrderType order_type,
@@ -1029,54 +1018,12 @@ extern "C" {
             return false;
         }
 
-        bwgame::action_functions funcs(st, ctx->action_st);
-        const bwgame::order_type_t* order = nullptr;
-        const bwgame::unit_type_t* type = nullptr;
-
-        // 1단계: 인자 해석. 상태를 건드리지 않으므로 실패해도 broken 아님
-        try
-        {
-            if (!funcs.get_single_selected_unit(static_cast<int>(owner)))
-            {
-                SetError("SCSim_Build: selection must be exactly one unit");
-                return false;
-            }
-            order = funcs.get_order_type(static_cast<bwgame::Orders>(order_type));
-            type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(unit_type));
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Build: ") + e.what());
-            return false;
-        }
-        catch (...)
-        {
-            SetError("SCSim_Build: unknown exception");
-            return false;
-        }
-
-        // 2단계: 실제 명령. true는 수락일 뿐 배치 성공을 뜻하지 않음
-        try
-        {
-            const bwgame::xy_t<size_t> tile_pos(static_cast<size_t>(tile_x), static_cast<size_t>(tile_y));
-            if (!funcs.action_build(static_cast<int>(owner), order, type, tile_pos))
-            {
-                SetError("SCSim_Build: selected unit cannot receive this build order");
-                return false;
-            }
-            return true;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Build: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_Build: unknown exception");
-        }
-
-        ctx->broken = true;
-        return false;
+        BuildCommand command = {};
+        command.order_type = order_type;
+        command.unit_type = unit_type;
+        command.tile_x = tile_x;
+        command.tile_y = tile_y;
+        return PushCommand(ctx, owner, command, "SCSim_Build");
     }
 
     bool SCSim_Liftoff(SCSim::Context* ctx, SCSim::Player owner)
@@ -1089,68 +1036,7 @@ extern "C" {
         {
             return false;
         }
-
-        bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
-        bwgame::xy pos;
-
-        // 1단계: 대상 확인. 상태를 건드리지 않으므로 실패해도 broken 아님
-        try
-        {
-            const bwgame::unit_t* u = funcs.get_single_selected_unit(static_cast<int>(owner));
-            if (!u)
-            {
-                SetError("SCSim_Liftoff: selection must be exactly one unit");
-                return false;
-            }
-
-            // 게임 규칙 검사: action_liftoff는 통과시키지만 다음 프레임 order_BuildingLiftoff가 조용히 무시하는 경우
-            if (!funcs.ut_flying_building(u))
-            {
-                SetError("SCSim_Liftoff: selected unit cannot lift off");
-                return false;
-            }
-            if (!funcs.u_grounded_building(u))
-            {
-                SetError("SCSim_Liftoff: selected unit is not a grounded building");
-                return false;
-            }
-
-            // 원작 Lift 액션의 좌표 = 건물 자신의 위치
-            pos = u->sprite->position;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Liftoff: ") + e.what());
-            return false;
-        }
-        catch (...)
-        {
-            SetError("SCSim_Liftoff: unknown exception");
-            return false;
-        }
-
-        // 2단계: 실제 명령
-        try
-        {
-            // 건설·연구·업그레이드 중이거나 명령을 받을 수 없는 상태(다른 소유자·무력화 등)면 false
-            if (!funcs.action_liftoff(static_cast<int>(owner), pos))
-            {
-                SetError("SCSim_Liftoff: selected unit cannot receive liftoff order");
-                return false;
-            }
-            return true;
-        }
-        catch (const std::exception& e)
-        {
-            SetError(std::string("SCSim_Liftoff: ") + e.what());
-        }
-        catch (...)
-        {
-            SetError("SCSim_Liftoff: unknown exception");
-        }
-
-        ctx->broken = true;
-        return false;
+        return PushCommand(ctx, owner, LiftoffCommand{}, "SCSim_Liftoff");
     }
 
     int32_t SCSim_GetUnits(SCSim::Context* ctx, const SCSim::UnitData** out_units)
@@ -1498,8 +1384,8 @@ extern "C" {
         //  - 현재는 값 범위(0~2)와 자기 자신·중립(11) 항목만 검사
         //  - 설정 데이터(게임 타입, 동맹 잠금, 동맹 승리 허용 여부)를 노출한 뒤 여기서 거부하도록 확장할 것
         const auto& cur = ctx->sim.st().alliances[static_cast<size_t>(owner)];
-        std::array<int, 12> arr = {};
-        for (size_t i = 0; i < arr.size(); ++i)
+        SetAlliancesCommand command = {};
+        for (size_t i = 0; i < command.alliances.size(); ++i)
         {
             const int32_t v = alliances[i];
             if (v < static_cast<int32_t>(SCSim::AllianceState::Enemy) || v > static_cast<int32_t>(SCSim::AllianceState::AlliedVictory))
@@ -1514,55 +1400,10 @@ extern "C" {
                 SetError("SCSim_SetAlliances: cannot change alliance with self or neutral player");
                 return false;
             }
-            arr[i] = v;
+            command.alliances[i] = v;
         }
 
-        try
-        {
-            bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
-            funcs.action_set_alliances(static_cast<int>(owner), arr);
-            return true;
-        }
-        catch (const std::exception& e)
-        {
-            ctx->broken = true;	// 행 교체 후 대상 해제 도중 실패 → 상태 불일치
-            SetError(std::string("SCSim_SetAlliances: ") + e.what());
-        }
-        catch (...)
-        {
-            ctx->broken = true;
-            SetError("SCSim_SetAlliances: unknown exception");
-        }
-        return false;
-    }
-
-    bool SCSim_Debug_SetResources(SCSim::Context* ctx, SCSim::Player owner, int32_t minerals, int32_t gas)
-    {
-        if (!CheckContext(ctx, "SCSim_Debug_SetResources"))
-        {
-            return false;
-        }
-        // 맵 트리거 Set Resources와 같은 범위(0~7)
-        if (!CheckActionPlayerRange(owner, "SCSim_Debug_SetResources"))
-        {
-            return false;
-        }
-        // 음수는 OpenBW 내부의 비용 비교(<)를 왜곡시키므로 거부
-        if (minerals < 0 || gas < 0)
-        {
-            SetError("SCSim_Debug_SetResources: resources must not be negative");
-            return false;
-        }
-
-        // 맵 트리거 Set Resources(Set To)와 동일: 현재 보유량과 누적 채취량을 같은 값으로 설정
-        // 단순 값 대입이라 예외·부분 진행 상태가 없음
-        auto& st = ctx->sim.st();
-        const size_t p = static_cast<size_t>(owner);
-        st.current_minerals[p] = minerals;
-        st.total_minerals_gathered[p] = minerals;
-        st.current_gas[p] = gas;
-        st.total_gas_gathered[p] = gas;
-        return true;
+        return PushCommand(ctx, owner, command, "SCSim_SetAlliances");
     }
 
     bool SCSim_GetMegatileStates(SCSim::Context* ctx, const SCSim::MegatileState** out_megatile_states, uint32_t* out_width_megatile, uint32_t* out_height_megatile)
@@ -1608,6 +1449,130 @@ extern "C" {
         return true;
     }
 
+    bool SCSim_Debug_SetResources(SCSim::Context* ctx, SCSim::Player owner, int32_t minerals, int32_t gas)
+    {
+        if (!CheckContext(ctx, "SCSim_Debug_SetResources"))
+        {
+            return false;
+        }
+        // 맵 트리거 Set Resources와 같은 범위(0~7)
+        if (!CheckActionPlayerRange(owner, "SCSim_Debug_SetResources"))
+        {
+            return false;
+        }
+        // 음수는 OpenBW 내부의 비용 비교(<)를 왜곡시키므로 거부
+        if (minerals < 0 || gas < 0)
+        {
+            SetError("SCSim_Debug_SetResources: resources must not be negative");
+            return false;
+        }
+
+        // 맵 트리거 Set Resources(Set To)와 동일: 현재 보유량과 누적 채취량을 같은 값으로 설정
+        // 단순 값 대입이라 예외·부분 진행 상태가 없음
+        auto& st = ctx->sim.st();
+        const size_t p = static_cast<size_t>(owner);
+        st.current_minerals[p] = minerals;
+        st.total_minerals_gathered[p] = minerals;
+        st.current_gas[p] = gas;
+        st.total_gas_gathered[p] = gas;
+        return true;
+    }
+
+    uint32_t SCSim_Debug_CreateUnit(SCSim::Context* ctx, SCSim::UnitType unit_type, SCSim::Player owner, int32_t x, int32_t y)
+    {
+        if (!CheckContext(ctx, "SCSim_Debug_CreateUnit"))
+        {
+            return SCSim::kInvalidUnitId;
+        }
+        if (static_cast<int32_t>(unit_type) < 0 ||
+            static_cast<int32_t>(unit_type) >= static_cast<int32_t>(SCSim::UnitType::kCount))
+        {
+            SetError("SCSim_Debug_CreateUnit: invalid unit_type " + std::to_string(static_cast<int32_t>(unit_type)));
+            return SCSim::kInvalidUnitId;
+        }
+        if (!CheckPlayerRange(owner, "SCSim_Debug_CreateUnit"))
+        {
+            return SCSim::kInvalidUnitId;
+        }
+
+        auto& st = ctx->sim.st();
+        bwgame::action_functions funcs(st, ctx->action_st);
+        const bwgame::unit_type_t* type = nullptr;
+
+        // 1단계: 타입 조회와 사전 검사. 상태를 건드리지 않으므로 실패해도 broken 아님
+        try
+        {
+            type = funcs.get_unit_type(static_cast<bwgame::UnitTypes>(unit_type));
+
+            // trigger_create_unit이 last_error 없이 조용히 nullptr을 반환하는 경로를 미리 막음
+            constexpr int kStareditPlaceable = 2;
+            if ((type->staredit_availability_flags & kStareditPlaceable) == 0)
+            {
+                SetError("SCSim_Debug_CreateUnit: unit type " + std::to_string(static_cast<int32_t>(unit_type)) +
+                    " is not placeable");
+                return SCSim::kInvalidUnitId;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            SetError(std::string("SCSim_Debug_CreateUnit: ") + e.what());
+            return SCSim::kInvalidUnitId;
+        }
+        catch (...)
+        {
+            SetError("SCSim_Debug_CreateUnit: unknown exception");
+            return SCSim::kInvalidUnitId;
+        }
+
+        // 2단계: 실제 생성. 도중 예외는 절반만 진행된 상태일 수 있으므로 broken
+        try
+        {
+            st.last_error = 0;  // 이전 실패의 흔적 제거
+            bwgame::unit_t* u = funcs.trigger_create_unit(type, { x, y }, static_cast<int>(owner));
+
+            if (!u)
+            {
+                const char* reason = DescribeBWError(st.last_error);
+                if (!reason)
+                {
+                    // last_error 없는 실패: 건물 배치 불가 또는 place_completed_unit 실패(유닛은 kill_unit 처리됨)
+                    reason = funcs.ut_building(type)
+                        ? "building placement blocked or no space"
+                        : "no space to place unit";
+                }
+                SetError(std::string("SCSim_Debug_CreateUnit: ") + reason);
+                return SCSim::kInvalidUnitId;
+            }
+
+            return funcs.get_unit_id_32(u).raw_value;
+        }
+        catch (const std::exception& e)
+        {
+            SetError(std::string("SCSim_Debug_CreateUnit: ") + e.what());
+        }
+        catch (...)
+        {
+            SetError("SCSim_Debug_CreateUnit: unknown exception");
+        }
+
+        ctx->broken = true;
+        return SCSim::kInvalidUnitId;
+    }
+
+    SCSIM_API uint32_t SCSim_Debug_GetCommandQueueCount(SCSim::Context* ctx, SCSim::Player owner)
+    {
+        if (!CheckContext(ctx, "SCSim_Debug_GetCommandQueueCount"))
+        {
+            return SCSim::kInvalidSize;
+        }
+        if (!CheckActionPlayerRange(owner, "SCSim_Debug_GetCommandQueueCount"))
+        {
+            return SCSim::kInvalidSize;
+        }
+
+        return static_cast<uint32_t>(ctx->command_queues[static_cast<size_t>(owner)].size());
+    }
+
 }  // extern "C"
 
 
@@ -1647,6 +1612,7 @@ namespace //type traits, OpenBW와 일치 검증
     static_assert(ContainerMaxSize<decltype(bwgame::state::images_container)>::value == static_cast<size_t>(SCSim::kMaxImages));
     using SelectionArray = decltype(bwgame::action_state::selection);
     static_assert(std::tuple_size_v<SelectionArray> == static_cast<size_t>(SCSim::kMaxActionPlayers));
+    static_assert(std::tuple_size_v<CommandQueues> == std::tuple_size_v<SelectionArray>);
     static_assert(StaticVectorCapacity<SelectionArray::value_type>::value == static_cast<size_t>(SCSim::kMaxSelection));
     static_assert(std::tuple_size_v<decltype(bwgame::state::players)> == static_cast<size_t>(SCSim::Player::kCount));
     static_assert(std::is_same_v<decltype(bwgame::state::current_minerals)::value_type, int32_t>);
