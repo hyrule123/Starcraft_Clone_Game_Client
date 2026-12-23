@@ -43,9 +43,6 @@ namespace sc
 
 		vessel_id_ = SCSim_Debug_CreateUnit(sim_ctx_, SCSim::UnitType::HeroMagellan, kTestPlayer, kSpawnX, kSpawnY);
 		CHECK_F(vessel_id_ != SCSim::kInvalidUnitId, "EmpTestScript: SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
-
-		//const int32_t selected = SCSim_Select(sim_ctx_, kTestPlayer, &vessel_id_, 1);
-		//CHECK_F(selected == 1, "EmpTestScript: SCSim_Select failed: {}", SCSim_GetLastError());
 	}
 
 	void EmpTestScript::Update()
@@ -57,7 +54,7 @@ namespace sc
 			return;
 		}
 
-		const bool selected = SCSim_Select(sim_ctx_, kTestPlayer, &vessel_id_, 1);
+		const bool selected = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeSelect(&vessel_id_, 1));
 		if (selected == false)
 		{
 			LOG("EmpTestScript: 시전할 유닛 선택 실패: {}", SCSim_GetLastError());
@@ -65,8 +62,8 @@ namespace sc
 		}
 
 		// 에너지가 부족해도 명령 자체는 수락될 수 있음 (시전 시점에 실패) → 반응이 없으면 에너지 대기
-		const bool ordered = SCSim_Order(sim_ctx_, kTestPlayer, SCSim::OrderType::CastEMPShockwave,
-			kTargetX, kTargetY, SCSim::kInvalidUnitId, SCSim::UnitType::None, false);
+		const bool ordered = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeTargetedOrder(SCSim::TargetedOrderType::CastEMPShockwave,
+			kTargetX, kTargetY, SCSim::kInvalidUnitId, SCSim::UnitType::None, false));
 
 		if (ordered)
 		{

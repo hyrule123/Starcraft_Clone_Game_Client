@@ -89,5 +89,8 @@
     <ClInclude Include="Include\SCSimulatorEnums.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Include\SCSimulatorActions.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

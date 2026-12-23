@@ -16,7 +16,7 @@ namespace sc
 
 	private:
 		void SelectByClick(uint32_t unit_id);
-		void SelectByRect(int2 sc_min, int2 sc_max);	// FindUnitsInRect → 정제 → SCSim_Select
+		void SelectByRect(int2 sc_min, int2 sc_max);	// FindUnitsInRect → 정제 → Select Order
 		void DrawDragBox(int2 drag_to) const;
 
 		MainGameScene* owner_scene_ = {};

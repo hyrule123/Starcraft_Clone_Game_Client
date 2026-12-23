@@ -61,8 +61,8 @@ namespace sc
 			return;
 		}
 
-		// 다른 테스트 스크립트가 선택을 바꿨을 수 있으므로 명령 직전에 다시 선택 (SCSim_Build는 단일 선택 필수)
-		const bool selected = SCSim_Select(sim_ctx_, kTestPlayer, &drone_id_, 1);
+		// 다른 테스트 스크립트가 선택을 바꿨을 수 있으므로 명령 직전에 다시 선택
+		const bool selected = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeSelect(&drone_id_, 1));
 		if (selected == false)
 		{
 			LOG("HatcheryTestScript: 드론 선택 실패: {}", SCSim_GetLastError());
@@ -70,8 +70,8 @@ namespace sc
 		}
 
 		// true = 명령 수락. 배치 불가·자원 부족이면 true여도 시뮬레이션이 무시함
-		const bool ordered = SCSim_Build(sim_ctx_, kTestPlayer, SCSim::OrderType::DroneStartBuild,
-			SCSim::UnitType::ZergHatchery, kHatcheryTileX, kHatcheryTileY);
+		const bool ordered = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeBuild(SCSim::BuildOrderType::DroneStartBuild,
+			SCSim::UnitType::ZergHatchery, kHatcheryTileX, kHatcheryTileY));
 
 		if (ordered)
 		{

@@ -74,8 +74,8 @@ namespace sc
 
 	void LiftoffTestScript::OrderBuild()
 	{
-		// 다른 테스트 스크립트가 선택을 바꿨을 수 있으므로 명령 직전에 다시 선택 (SCSim_Build는 단일 선택 필수)
-		const bool selected = SCSim_Select(sim_ctx_, kTestPlayer, &scv_id_, 1);
+		// 다른 테스트 스크립트가 선택을 바꿨을 수 있으므로 명령 직전에 다시 선택
+		const bool selected = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeSelect(&scv_id_, 1));
 		if (selected == false)
 		{
 			LOG("LiftoffTestScript: SCV 선택 실패: {}", SCSim_GetLastError());
@@ -83,8 +83,8 @@ namespace sc
 		}
 
 		// true = 명령 수락. 배치 불가·자원 부족이면 true여도 시뮬레이션이 무시함
-		const bool ordered = SCSim_Build(sim_ctx_, kTestPlayer, SCSim::OrderType::PlaceBuilding,
-			SCSim::UnitType::TerranCommandCenter, kCCTileX, kCCTileY);
+		const bool ordered = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeBuild(SCSim::BuildOrderType::PlaceBuilding,
+			SCSim::UnitType::TerranCommandCenter, kCCTileX, kCCTileY));
 
 		if (ordered)
 		{
@@ -111,7 +111,7 @@ namespace sc
 			return;
 		}
 
-		const bool selected = SCSim_Select(sim_ctx_, kTestPlayer, &cc_id_, 1);
+		const bool selected = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeSelect(&cc_id_, 1));
 		if (selected == false)
 		{
 			LOG("LiftoffTestScript: 커맨드 센터 선택 실패: {}", SCSim_GetLastError());
@@ -120,7 +120,7 @@ namespace sc
 
 		if (cc.status_flags & SCSim::UnitStatusFlags::GroundedBuilding)
 		{
-			const bool ordered = SCSim_Liftoff(sim_ctx_, kTestPlayer);
+			const bool ordered = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeLiftoff(cc.x, cc.y));
 			if (ordered)
 			{
 				LOG("LiftoffTestScript: 이륙 명령");
@@ -133,8 +133,8 @@ namespace sc
 		else
 		{
 			// 원래 자리로 착륙. BuildingLand는 unit_type이 선택 유닛 자신의 타입이어야 함
-			const bool ordered = SCSim_Build(sim_ctx_, kTestPlayer, SCSim::OrderType::BuildingLand,
-				SCSim::UnitType::TerranCommandCenter, kCCTileX, kCCTileY);
+			const bool ordered = SCSim_PushAction(sim_ctx_, kTestPlayer, SCSim::MakeBuild(SCSim::BuildOrderType::BuildingLand,
+				SCSim::UnitType::TerranCommandCenter, kCCTileX, kCCTileY));
 			if (ordered)
 			{
 				LOG("LiftoffTestScript: 착륙 명령 (tile {}, {})", kCCTileX, kCCTileY);

@@ -186,6 +186,7 @@
     <ClCompile Include="Src\SCSimulator.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Include\SCSimulatorActions.h" />
     <ClInclude Include="Include\SCSimulatorAPI.h" />
     <ClInclude Include="Include\SCSimulatorEnums.h" />
     <ClInclude Include="Include\SCSimulatorTypes.h" />

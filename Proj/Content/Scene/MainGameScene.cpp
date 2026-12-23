@@ -203,9 +203,9 @@ namespace sc
 		player_data_[static_cast<size_t>(SCSim::Player::_3)].alliances[static_cast<size_t>(SCSim::Player::_1)] = static_cast<int32_t>(SCSim::AllianceState::Allied);
 		player_data_[static_cast<size_t>(SCSim::Player::_1)].alliances[static_cast<size_t>(SCSim::Player::_3)] = static_cast<int32_t>(SCSim::AllianceState::Allied);
 
-		result = SCSim_SetAlliances(sc_sim_ctx_, SCSim::Player::_3, player_data_[static_cast<size_t>(SCSim::Player::_3)].alliances, static_cast<int32_t>(player_data_.size()));
+		result = SCSim_PushAction(sc_sim_ctx_, SCSim::Player::_3, SCSim::MakeSetAlliances(player_data_[static_cast<size_t>(SCSim::Player::_3)].alliances, static_cast<int32_t>(player_data_.size())));
 		ASSERT(result);
-		result = SCSim_SetAlliances(sc_sim_ctx_, SCSim::Player::_1, player_data_[static_cast<size_t>(SCSim::Player::_1)].alliances, static_cast<int32_t>(player_data_.size()));
+		result = SCSim_PushAction(sc_sim_ctx_, SCSim::Player::_1, SCSim::MakeSetAlliances(player_data_[static_cast<size_t>(SCSim::Player::_1)].alliances, static_cast<int32_t>(player_data_.size())));
 		ASSERT(result);
 
 		GameObject* misc_test_obj = AddGameObject<GameObject>();
@@ -265,9 +265,6 @@ namespace sc
 				CHECK_F(test_id != SCSim::kInvalidUnitId, "SCSim_Debug_CreateUnit failed: {}", SCSim_GetLastError());
 				dt_ids.push_back(test_id);
 			}
-
-			// 이 유닛들을 선택
-			SCSim_Select(sc_sim_ctx_, SCSim::Player::_1, dt_ids.data(), static_cast<int32_t>(dt_ids.size()));
 		}
 #endif //SPAWN_DARK_TEMPLAR
 

@@ -16,12 +16,12 @@ namespace sc
 	{
 		if (player_input.right_down == false) { return; }
 
-		const bool result = SCSim_RightClick(owner_scene_->GetSCSimContext(), owner_scene_->GetLocalPlayer(),
-			player_input.mouse_sc.x, player_input.mouse_sc.y, player_input.hover_unit_id, SCSim::UnitType::None, player_input.shift);
+		const bool result = SCSim_PushAction(owner_scene_->GetSCSimContext(), owner_scene_->GetLocalPlayer(),
+			SCSim::MakeRightClick(player_input.mouse_sc.x, player_input.mouse_sc.y, player_input.hover_unit_id, SCSim::UnitType::None, player_input.shift));
 
 		if (result == false)
 		{
-			DEBUG_LOG("SCSim_RightClick not queued: {}", SCSim_GetLastError());
+			DEBUG_LOG("SCSim_PushAction(RightClick) not queued: {}", SCSim_GetLastError());
 		}
 	}
 }

@@ -10,7 +10,7 @@ namespace sc
 	public:
 		explicit SCCommandSystem(MainGameScene* owner_scene);
 
-		void Update(const PlayerInputFrame& player_input);	// 우클릭 → SCSim_RightClick (Shift = queue)
+		void Update(const PlayerInputFrame& player_input);
 
 	private:
 		MainGameScene* owner_scene_ = {};
