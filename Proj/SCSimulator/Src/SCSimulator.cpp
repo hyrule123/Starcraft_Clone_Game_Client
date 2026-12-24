@@ -4,25 +4,40 @@
 #include <stdexcept>	// Since stdexcept is not included, must include it before using std::runtime_error
 #include <SCSimulator/openbw/bwgame.h>
 #include <SCSimulator/openbw/actions.h>
+#include <SCSimulator/openbw/replay.h>
 
 // Required STL for this source file
 #include <string>
 #include <string_view>
+#include <cstring>
 #include <array>
 #include <tuple>
 #include <type_traits>
 #include <limits>
 #include <cassert>
 #include <algorithm>
-#include <cstring>
 #include <utility>
 #include <vector>
+#include <fstream>
+
 
 namespace // Command
 {
     // 플레이어(0~7)별 큐. SCSim_PushAction이 검사 후 넣고, SCSim_NextFrame이 다음 틱 시작 시점에 적용
     // 네트워크로 확장해도 적용 순서가 PC마다 같도록 도착 순서가 아니라 플레이어 번호 순으로 적용
     using CommandQueues = std::array<std::vector<SCSim::ActionBytes>, SCSim::kMaxActionPlayers>;
+}  // namespace
+
+namespace // Session
+{
+    // 로드에 성공한 시점에 한 번 정해지고 이후 바뀌지 않음
+    // broken은 어느 모드에서든 생길 수 있는 별개의 상태라 여기에 넣지 않음
+    enum class SessionMode : uint8_t
+    {
+        None,       // 로드 전
+        Live,       // SCSim_LoadMap. 명령은 SCSim_PushAction으로 받음
+        Replay,     // SCSim_LoadReplay. 명령은 리플레이에 기록된 것만 적용
+    };
 }  // namespace
 
 // 헤더에서 전역으로 선언했으므로 정의도 전역
@@ -32,10 +47,14 @@ struct SCSim::Context
 
     bwgame::game_player sim; // OpenBW game_player. 맵 로딩, 프레임 진행, 유닛 생성 등 대부분의 기능을 제공. 유저(player)를 뜻하는 게 아님!
     bwgame::action_state action_st;
-    bool map_loaded = false;
+    SessionMode session_mode = {};
     bool broken = false;
 
     CommandQueues command_queues = {};  // 다음 NextFrame에서 적용할 명령
+
+    // 리플레이 전용. 재생 위치와 플레이어 ID 매핑은 action_st에 있음
+    bwgame::replay_state replay_st;
+    std::vector<uint8_t> replay_map_data = {};  // GetReplayMapData 결과 버퍼
 
     std::array<SCSim::UnitData, SCSim::kMaxUnits> units{};  // GetUnits 결과 버퍼
 
@@ -84,8 +103,31 @@ namespace // Error
             SetError(std::string(func_name) + ": context is broken by a previous failure");
             return false;
         }
-        if (!ctx->map_loaded) {
+        if (ctx->session_mode == SessionMode::None) {
             SetError(std::string(func_name) + ": map not loaded");
+            return false;
+        }
+        return true;
+    }
+
+    // 외부에서 상태를 바꾸는 API용. 리플레이는 기록된 명령만 적용해야 원본과 같은 결과가 나옴
+    // CheckContext 통과 후 호출
+    bool CheckLiveSession(const SCSim::Context* ctx, const char* func_name)
+    {
+        if (ctx->session_mode != SessionMode::Live)
+        {
+            SetError(std::string(func_name) + ": not allowed during replay");
+            return false;
+        }
+        return true;
+    }
+
+    // CheckContext 통과 후 호출
+    bool CheckReplaySession(const SCSim::Context* ctx, const char* func_name)
+    {
+        if (ctx->session_mode != SessionMode::Replay)
+        {
+            SetError(std::string(func_name) + ": not a replay session");
             return false;
         }
         return true;
@@ -107,6 +149,116 @@ namespace // Error
             return false;
         }
         return true;
+    }
+}  // namespace
+
+namespace // Load
+{
+    // OpenBW는 맵 크기 상한을 검사하지 않고, 256 초과 시 tile_region_index 범위 밖에 씀
+    void ThrowIfInvalidMapSize(size_t width_megatile, size_t height_megatile)
+    {
+        constexpr size_t kMaxMegatiles = static_cast<size_t>(SCSim::kMaxMapMegatiles);
+        if (width_megatile == 0 || height_megatile == 0 || width_megatile > kMaxMegatiles || height_megatile > kMaxMegatiles)
+        {
+            throw std::runtime_error("map size " + std::to_string(width_megatile) + "x" + std::to_string(height_megatile) +
+                " is out of range (1~" + std::to_string(SCSim::kMaxMapMegatiles) + " tiles)");
+        }
+    }
+
+    // 범위 밖 값은 저장만 될 뿐 메모리를 손상시키지 않으므로 로드가 끝난 뒤 검사해도 충분
+    void ThrowIfInvalidPlayerColor(const bwgame::state& st)
+    {
+        for (size_t i = 0; i < st.players.size(); ++i)
+        {
+            const int color = st.players[i].color;
+            if (color < 0 || color >= SCSim::kMaxPlayerColors)
+            {
+                throw std::runtime_error("player " + std::to_string(i) + " color " + std::to_string(color) +
+                    " is out of 1.16.1 range (0~" + std::to_string(SCSim::kMaxPlayerColors - 1) + ")");
+            }
+        }
+    }
+
+    std::vector<uint8_t> ReadFileBytes(const char* path)
+    {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file)
+        {
+            throw std::runtime_error("failed to open file");
+        }
+
+        const std::streamoff size = file.tellg();
+        if (size <= 0)
+        {
+            throw std::runtime_error("file is empty");
+        }
+
+        std::vector<uint8_t> bytes(static_cast<size_t>(size));
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
+        {
+            throw std::runtime_error("failed to read file");
+        }
+        return bytes;
+    }
+
+    // .rep에서 맵 데이터(scenario.chk 내용)만 꺼냄. 구간 순서와 크기는 OpenBW load_replay와 동일
+    // load_replay는 맵 로드 도중에 크기를 검사할 자리가 없어, 로드 전에 이 결과로 검사함
+    std::vector<uint8_t> ExtractReplayMapData(const std::vector<uint8_t>& replay_bytes)
+    {
+        constexpr uint32_t kReplayIdentifier = 0x53526572;  // "reRS". 1.18부터는 다른 값
+        constexpr size_t kGameInfoSize = 633;
+
+        auto file_reader = bwgame::data_loading::data_reader_le(replay_bytes.data(), replay_bytes.data() + replay_bytes.size());
+        auto reader = bwgame::data_loading::make_replay_file_reader(file_reader);
+
+        if (reader.get<uint32_t>() != kReplayIdentifier)
+        {
+            throw std::runtime_error("unsupported replay format (only 1.16.1 or earlier)");
+        }
+
+        std::vector<uint8_t> skipped(kGameInfoSize);
+        reader.get_bytes(skipped.data(), skipped.size());
+
+        skipped.resize(reader.get<uint32_t>());  // 액션 데이터
+        reader.get_bytes(skipped.data(), skipped.size());
+
+        std::vector<uint8_t> map_data(reader.get<uint32_t>());
+        reader.get_bytes(map_data.data(), map_data.size());
+        return map_data;
+    }
+
+    // DIM 청크의 맵 크기 검사. 청크 순회 규칙은 OpenBW load_map_data와 동일
+    void ThrowIfInvalidChkMapSize(const std::vector<uint8_t>& chk)
+    {
+        bool found = false;
+        auto reader = bwgame::data_loading::data_reader_le(chk.data(), chk.data() + chk.size());
+        while (reader.left())
+        {
+            const std::array<char, 4> tag = reader.get<std::array<char, 4>>();
+            const uint32_t length = reader.get<uint32_t>();
+            if (length > reader.left())
+            {
+                break;
+            }
+
+            auto chunk = bwgame::data_loading::data_reader_le(reader.ptr, reader.ptr + length);
+            reader.skip(length);
+
+            // 같은 청크가 여러 번 나오면 OpenBW는 전부 읽으므로 모두 검사
+            if (tag == std::array<char, 4>{ 'D', 'I', 'M', ' ' })
+            {
+                const size_t width_megatile = chunk.get<uint16_t>();
+                const size_t height_megatile = chunk.get<uint16_t>();
+                ThrowIfInvalidMapSize(width_megatile, height_megatile);
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            throw std::runtime_error("DIM chunk not found");
+        }
     }
 }  // namespace
 
@@ -662,9 +814,9 @@ extern "C" {
             SetError("SCSim_LoadMap: context is broken by a previous failure");
             return false;
         }
-        if (ctx->map_loaded)
+        if (ctx->session_mode != SessionMode::None)
         {
-            SetError("SCSim_LoadMap: map already loaded for this context");
+            SetError("SCSim_LoadMap: map or replay already loaded for this context");
             return false;
         }
 
@@ -676,34 +828,15 @@ extern "C" {
             load.load_map_file(map_path, [&]()
                 {
                     // DIM 청크를 읽은 직후, 타일·지역 생성 전에 호출됨
-                    // OpenBW는 크기 상한을 검사하지 않고, 256 초과 시 tile_region_index 범위 밖에 씀
-                    const size_t map_width_megatile = player_st.game->map_tile_width;
-                    const size_t map_height_megatile = player_st.game->map_tile_height;
-                    constexpr size_t kMaxMegatiles = static_cast<size_t>(SCSim::kMaxMapMegatiles);
-                    if (map_width_megatile > kMaxMegatiles || map_height_megatile > kMaxMegatiles)
-                    {
-                        throw std::runtime_error("map size " + std::to_string(map_width_megatile) + "x" + std::to_string(map_height_megatile) +
-                            " exceeds " + std::to_string(SCSim::kMaxMapMegatiles) + "x" + std::to_string(SCSim::kMaxMapMegatiles) + " tiles");
-                    }
+                    ThrowIfInvalidMapSize(player_st.game->map_tile_width, player_st.game->map_tile_height);
 
                     load.setup_info.create_no_units = !create_map_units;
                 });
 
             // COLR 청크는 setup_f 이후에 읽히므로 로드가 끝난 뒤 검사
-            // 범위 밖 값은 저장만 될 뿐 메모리를 손상시키지 않으므로 사후 검사로 충분
-            for (size_t i = 0; i < player_st.players.size(); ++i)
-            {
-                const int color = player_st.players[i].color;
-                if (color < 0 || color >= SCSim::kMaxPlayerColors)
-                {
-                    SetError("SCSim_LoadMap: player " + std::to_string(i) + " color " + std::to_string(color) +
-                        " is out of 1.16.1 range (0~" + std::to_string(SCSim::kMaxPlayerColors - 1) + ")");
-                    ctx->broken = true;
-                    return false;
-                }
-            }
+            ThrowIfInvalidPlayerColor(player_st);
 
-            ctx->map_loaded = true;
+            ctx->session_mode = SessionMode::Live;
             return true;
         }
         catch (const std::exception& e)
@@ -717,6 +850,94 @@ extern "C" {
 
         ctx->broken = true;
         return false;
+    }
+
+    bool SCSim_LoadReplay(SCSim::Context* ctx, const char* replay_path)
+    {
+        if (!ctx || !replay_path)
+        {
+            SetError("SCSim_LoadReplay: ctx or replay_path is null");
+            return false;
+        }
+        if (ctx->broken)
+        {
+            SetError("SCSim_LoadReplay: context is broken by a previous failure");
+            return false;
+        }
+        if (ctx->session_mode != SessionMode::None)
+        {
+            SetError("SCSim_LoadReplay: map or replay already loaded for this context");
+            return false;
+        }
+
+        try
+        {
+            const std::vector<uint8_t> replay_bytes = ReadFileBytes(replay_path);
+
+            std::vector<uint8_t> map_data = ExtractReplayMapData(replay_bytes);
+            ThrowIfInvalidChkMapSize(map_data);
+
+            auto& st = ctx->sim.st();
+            bwgame::replay_functions funcs(st, ctx->action_st, ctx->replay_st);
+            funcs.load_replay_data(replay_bytes.data(), replay_bytes.size());
+
+            ThrowIfInvalidPlayerColor(st);
+            if (ctx->replay_st.end_frame <= 0)
+            {
+                throw std::runtime_error("invalid end frame " + std::to_string(ctx->replay_st.end_frame));
+            }
+
+            ctx->replay_map_data = std::move(map_data);
+            ctx->session_mode = SessionMode::Replay;
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            SetError(std::string("SCSim_LoadReplay: ") + e.what());
+        }
+        catch (...)
+        {
+            SetError("SCSim_LoadReplay: unknown exception");
+        }
+
+        ctx->broken = true;
+        return false;
+    }
+
+    bool SCSim_GetReplayInfo(const SCSim::Context* ctx, SCSim::ReplayInfo* out)
+    {
+        if (!out)
+        {
+            SetError("SCSim_GetReplayInfo: out is null");
+            return false;
+        }
+        *out = {};
+        if (!CheckContext(ctx, "SCSim_GetReplayInfo") || !CheckReplaySession(ctx, "SCSim_GetReplayInfo"))
+        {
+            return false;
+        }
+
+        out->end_frame = ctx->replay_st.end_frame;
+        return true;
+    }
+
+    bool SCSim_GetReplayMapData(const SCSim::Context* ctx, const uint8_t** out_data, uint32_t* out_size)
+    {
+        if (!out_data || !out_size)
+        {
+            SetError("SCSim_GetReplayMapData: out_data or out_size is null");
+            return false;
+        }
+        *out_data = nullptr;
+        *out_size = 0;
+        if (!CheckContext(ctx, "SCSim_GetReplayMapData") || !CheckReplaySession(ctx, "SCSim_GetReplayMapData"))
+        {
+            return false;
+        }
+
+        *out_data = ctx->replay_map_data.data();
+        *out_size = static_cast<uint32_t>(ctx->replay_map_data.size());  // 파일에 uint32_t로 기록된 크기라 잘리지 않음
+        return true;
     }
 
     int32_t SCSim_GetSpriteTypes(SCSim::Context* ctx, const SCSim::SpriteTypeData** out)
@@ -756,11 +977,30 @@ extern "C" {
     }
 
     bool SCSim_NextFrame(SCSim::Context* ctx) {
-        if (!CheckContext(ctx, "SCSim_NextFrame")) {
+        if (!CheckContext(ctx, "SCSim_NextFrame")) 
+        {
             return false;
         }
 
-        try {
+        const bool is_replay = (ctx->session_mode == SessionMode::Replay);
+
+        // 끝을 넘겨 진행하면 OpenBW가 예외를 던짐. 정상적인 종료이므로 상태를 건드리기 전에 막고 broken으로 만들지 않음
+        if (is_replay && ctx->sim.st().current_frame >= ctx->replay_st.end_frame)
+        {
+            SetError("SCSim_NextFrame: replay already finished");
+            return false;
+        }
+
+        try 
+        {
+            if (is_replay)
+            {
+                // 플레이어별 큐를 거치지 않고 파일에 기록된 순서대로 적용 (명령 적용 → 틱 진행)
+                bwgame::replay_functions funcs(ctx->sim.st(), ctx->action_st, ctx->replay_st);
+                funcs.next_frame();
+                return true;
+            }
+
             bwgame::action_functions funcs(ctx->sim.st(), ctx->action_st);
             ApplyCommands(funcs, ctx->command_queues);  // OpenBW와 같은 순서: 명령 적용 → 틱 진행
             funcs.next_frame();
@@ -778,7 +1018,8 @@ extern "C" {
 
     int32_t SCSim_GetCurrentFrame(const SCSim::Context* ctx)
     {
-        if (!ctx || !ctx->map_loaded) {
+        if (!ctx || ctx->session_mode == SessionMode::None)
+        {
             SetError("SCSim_GetCurrentFrame: ctx is null or map not loaded");
             return -1;
         }
@@ -787,7 +1028,7 @@ extern "C" {
 
     bool SCSim_PushAction(SCSim::Context* ctx, SCSim::Player owner, const SCSim::ActionBytes& action)
     {
-        if (!CheckContext(ctx, "SCSim_PushAction"))
+        if (!CheckContext(ctx, "SCSim_PushAction") || !CheckLiveSession(ctx, "SCSim_PushAction"))
         {
             return false;
         }
@@ -1243,6 +1484,7 @@ extern "C" {
             ctx->player_buffer[i].color = players[i].color;
             ctx->player_buffer[i].minerals = st.current_minerals[i];
             ctx->player_buffer[i].gas = st.current_gas[i];
+            ctx->player_buffer[i].controller = players[i].controller;
             for (size_t j = 0; j < st.alliances[i].size(); ++j)
             {
                 ctx->player_buffer[i].alliances[j] = st.alliances[i][j];
@@ -1298,7 +1540,7 @@ extern "C" {
 
     bool SCSim_Debug_SetResources(SCSim::Context* ctx, SCSim::Player owner, int32_t minerals, int32_t gas)
     {
-        if (!CheckContext(ctx, "SCSim_Debug_SetResources"))
+        if (!CheckContext(ctx, "SCSim_Debug_SetResources") || !CheckLiveSession(ctx, "SCSim_Debug_SetResources"))
         {
             return false;
         }
@@ -1327,7 +1569,7 @@ extern "C" {
 
     uint32_t SCSim_Debug_CreateUnit(SCSim::Context* ctx, SCSim::UnitType unit_type, SCSim::Player owner, int32_t x, int32_t y)
     {
-        if (!CheckContext(ctx, "SCSim_Debug_CreateUnit"))
+        if (!CheckContext(ctx, "SCSim_Debug_CreateUnit") || !CheckLiveSession(ctx, "SCSim_Debug_CreateUnit"))
         {
             return SCSim::kInvalidUnitId;
         }
@@ -1462,6 +1704,8 @@ namespace //type traits, OpenBW와 일치 검증
     static_assert(std::tuple_size_v<CommandQueues> == std::tuple_size_v<SelectionArray>);
     static_assert(StaticVectorCapacity<SelectionArray::value_type>::value == static_cast<size_t>(SCSim::kMaxSelection));
     static_assert(std::tuple_size_v<decltype(bwgame::state::players)> == static_cast<size_t>(SCSim::Player::kCount));
+    static_assert(static_cast<int32_t>(bwgame::player_t::controller_computer_game) == static_cast<int32_t>(SCSim::PlayerController::Computer));
+    static_assert(static_cast<int32_t>(bwgame::player_t::controller_occupied) == static_cast<int32_t>(SCSim::PlayerController::Occupied));
     static_assert(std::is_same_v<decltype(bwgame::state::current_minerals)::value_type, int32_t>);
     static_assert(std::is_same_v<decltype(bwgame::state::current_gas)::value_type, int32_t>);
     static_assert(std::is_same_v<std::underlying_type_t<bwgame::ImageTypes>, decltype(SCSim::ImageData::image_type)>);

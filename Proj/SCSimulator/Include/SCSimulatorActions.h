@@ -68,7 +68,8 @@ namespace SCSim
 	{
 		// 기본
 		Move = static_cast<int32_t>(OrderType::Move),
-		AttackDefault = static_cast<int32_t>(OrderType::AttackDefault),
+		AttackDefault = static_cast<int32_t>(OrderType::AttackDefault),	// 유닛을 찍은 공격 (대상 있음)
+		AttackMove = static_cast<int32_t>(OrderType::AttackMove),		// 땅을 찍은 공격 (대상 없음)
 		Patrol = static_cast<int32_t>(OrderType::Patrol),
 
 		// 일꾼, 건물, 수송
@@ -115,6 +116,7 @@ namespace SCSim
 		{
 		case TargetedOrderType::Move:
 		case TargetedOrderType::AttackDefault:
+		case TargetedOrderType::AttackMove:
 		case TargetedOrderType::Patrol:
 		case TargetedOrderType::Repair:
 		case TargetedOrderType::Harvest1:

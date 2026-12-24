@@ -186,6 +186,14 @@ namespace sc
 		sc_sim_ctx_ = SCSim_Create(mpq_dir.string().c_str());
 		CHECK_F(sc_sim_ctx_ != nullptr, "Failed to create SCSimContext: {}", SCSim_GetLastError());
 
+#define TEST_REPLAY 1
+
+#if TEST_REPLAY
+		std::filesystem::path replay_path = res_dir / "SCReplay" / "By.Flash VS Hoejja[S.G].rep";
+		bool result = LoadReplay(replay_path);
+		CHECK_F(result, "Failed to load replay: {}", replay_path.string());
+#else
+
 		std::filesystem::path map_path = res_dir / "SCMap" / "(4)Fighting Spirit 1.3(Tr).scx";
 		bool result = LoadMap(map_path, true);
 		CHECK_F(result, "Failed to load map: {}", map_path.string());
@@ -326,6 +334,8 @@ namespace sc
 		}
 
 		int32_t cur_frame = SCSim_GetCurrentFrame(sc_sim_ctx_);
+	
+#endif // TEST_REPLAY
 	}
 
 	void MainGameScene::OnActivate()
@@ -437,8 +447,15 @@ namespace sc
 
 		ASSERT(sc_sim_ctx_ != nullptr);
 		acc_delta_time_ += engine::TimeManager::GetInst().GetDeltaTime();
+
 		while (acc_delta_time_ >= sc::kFrameTime)
 		{
+			// 한 프레임에 여러 틱이 진행될 수 있으므로 틱마다 검사
+			if (IsReplayFinished())
+			{
+				acc_delta_time_ = 0.0f;
+				break;
+			}
 #ifndef NDEBUG
 			for (uint32_t i = static_cast<uint32_t>(SCSim::Player::_1); i < SCSim::kMaxActionPlayers; ++i)
 			{
@@ -483,17 +500,64 @@ namespace sc
 
 		engine::RenderManager::GetInst().GetPerFrameBindingTable().RemoveConstantBuffer(REG_B_SC_COMMON_INFO);
 	}
+
 	bool MainGameScene::LoadMap(const std::filesystem::path& map_path, bool create_map_units)
+	{
+		// SCSimulator Load
+		if (!SCSim_LoadMap(sc_sim_ctx_, map_path.string().c_str(), create_map_units))
+		{
+			ERR_MSG("Failed to load map: {}", SCSim_GetLastError());
+			return false;
+		}
+
+		SCMapLoader& map_loader = SCResourceManager::GetInst().GetMapLoader();
+		return SetupLoadedMap(map_loader.LoadSCMap(map_path));
+	}
+
+	bool MainGameScene::LoadReplay(const std::filesystem::path& replay_path)
+	{
+		if (!SCSim_LoadReplay(sc_sim_ctx_, replay_path.string().c_str()))
+		{
+			ERR_MSG("Failed to load replay: {}", SCSim_GetLastError());
+			return false;
+		}
+
+		SCSim::ReplayInfo replay_info = {};
+		const uint8_t* chk_data = nullptr;
+		uint32_t chk_size = 0;
+		if (!SCSim_GetReplayInfo(sc_sim_ctx_, &replay_info) || !SCSim_GetReplayMapData(sc_sim_ctx_, &chk_data, &chk_size))
+		{
+			ERR_MSG("Failed to get replay data: {}", SCSim_GetLastError());
+			return false;
+		}
+
+		// 시점: 첫 번째 사람 슬롯. 관전자도 사람으로 기록되므로 나중에 전환 기능이 필요
+		const SCSim::PlayerData* players = nullptr;
+		const int32_t player_count = SCSim_GetPlayers(sc_sim_ctx_, &players);
+		CHECK_F(player_count >= SCSim::kMaxActionPlayers, "SCSim_GetPlayers failed: {}", SCSim_GetLastError());
+		for (int32_t i = 0; i < SCSim::kMaxActionPlayers; ++i)
+		{
+			if (players[i].controller == static_cast<int32_t>(SCSim::PlayerController::Occupied))
+			{
+				local_player_ = static_cast<SCSim::Player>(i);
+				break;
+			}
+		}
+
+		is_replay_ = true;
+		replay_end_frame_ = replay_info.end_frame;
+
+		SCMapLoader& map_loader = SCResourceManager::GetInst().GetMapLoader();
+		return SetupLoadedMap(map_loader.LoadSCMapFromChk(std::span(chk_data, static_cast<size_t>(chk_size))));
+	}
+
+	bool MainGameScene::SetupLoadedMap(std::unique_ptr<SCMap> sc_map)
 	{
 		using namespace engine;
 
-		const auto& res_dir = ResourceManager::GetInst().GetResourceDir();
-
-		// SCSimulator Load
-		bool result = SCSim_LoadMap(sc_sim_ctx_, map_path.string().c_str(), create_map_units);
-		if (!result)
+		if (sc_map == nullptr)
 		{
-			ERR_MSG("Failed to load map: {}", SCSim_GetLastError());
+			ERR_MSG("Failed to create SCMap.");
 			return false;
 		}
 
@@ -503,37 +567,16 @@ namespace sc
 		CHECK_F(type_count >= 0, "SCSim_GetSpriteTypes failed: {}", SCSim_GetLastError());
 		sprite_types_ = std::span(types, static_cast<size_t>(type_count));
 
-		{
-			// Map Loading
-			SCMapLoader& map_loader = SCResourceManager::GetInst().GetMapLoader();
-
-			bool result = true;
-			std::shared_ptr<Texture2D> map_tex;
-
-			//CPU
-			//auto sc_map = map_loader.LoadMapDataGPU(map_path);
-			//ASSERT(result);
-
-			//GPU
-			std::unique_ptr<SCMap> sc_map = map_loader.LoadSCMap(map_path);
-
-			//Save Map Texture to File
-			//map_path = ResourceManager::GetInst().GetResourceDir();
-			//map_path /= "MapTest.png";
-			//map_tex->SaveToFile(map_path);
-
-			GameObject* map_obj = AddGameObject<GameObject>();
-			SCMapRenderer* map_rdr = map_obj->AddComponent<SCMapRenderer>();
-			map_rdr->SetSCMap(std::move(sc_map));
-			map_renderer_ = map_rdr;
-		}
+		GameObject* map_obj = AddGameObject<GameObject>();
+		SCMapRenderer* map_rdr = map_obj->AddComponent<SCMapRenderer>();
+		CHECK(map_rdr);
+		map_rdr->SetSCMap(std::move(sc_map));
+		map_renderer_ = map_rdr;
 
 		CameraMoveScript* cam_script = camera_move_script_.get();
 		ASSERT(cam_script);
 		engine::AABB2D map_bounds = {};
 		map_bounds.min = float2(0.0f, 0.0f);
-		auto* map_rdr = map_renderer_.get();
-		CHECK(map_rdr);
 		map_bounds.max = {
 			static_cast<float>(map_rdr->GetMapWidthMegatile() * static_cast<int32_t>(kMegatilePixelSize)),
 			static_cast<float>(map_rdr->GetMapHeightMegatile() * static_cast<int32_t>(kMegatilePixelSize))
@@ -543,6 +586,11 @@ namespace sc
 
 		is_map_loaded_ = true;
 		return true;
+	}
+
+	bool MainGameScene::IsReplayFinished() const
+	{
+		return is_replay_ && SCSim_GetCurrentFrame(sc_sim_ctx_) >= replay_end_frame_;
 	}
 
 	const SCSim::UnitData* MainGameScene::GetUnitData(uint32_t unit_id) const
@@ -974,6 +1022,9 @@ namespace sc
 	}
 	void MainGameScene::UpdatePlayerInput()
 	{
+		// 재생 중 입력은 원본과의 일치를 깨므로 받지 않음. 카메라 이동은 CameraMoveScript가 따로 처리
+		if (is_replay_) { return; }
+
 		CameraMoveScript* cam_script = camera_move_script_.get();
 		ASSERT(cam_script != nullptr);
 

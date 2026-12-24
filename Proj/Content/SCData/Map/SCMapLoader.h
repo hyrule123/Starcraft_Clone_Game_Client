@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace engine
 {
@@ -35,6 +37,8 @@ namespace sc
 		void Init(const MPQFileSystem& mpq_file_system);
 
 		std::unique_ptr<SCMap> LoadSCMap(const std::filesystem::path& map_path);
+		// 이미 메모리에 있는 scenario.chk 내용으로 로드 (리플레이용). chk_bytes는 호출 중에만 사용. 실패 시 nullptr
+		std::unique_ptr<SCMap> LoadSCMapFromChk(std::span<const uint8_t> chk_bytes);
 
 		// 컴퓨트 셰이더로 맵 인덱스 텍스처를 굽는다. (단순 디버그 / 출력용) 실패 시 nullptr
 		std::shared_ptr<engine::Texture2D> LoadMapTextureGPU(const std::filesystem::path& map_path);
@@ -48,6 +52,12 @@ namespace sc
 
 		// 맵 MPQ에서 scenario.chk를 읽어 파싱. 실패 시 nullopt
 		std::optional<SCMapLoadingData> LoadMapLoadingData(const std::filesystem::path& map_path);
+
+		// scenario.chk 내용을 파싱. 실패 시 nullopt
+		std::optional<SCMapLoadingData> ParseMapLoadingData(std::vector<uint8_t> chk_bytes);
+
+		// 파싱된 데이터로 SCMap 생성. 실패 시 nullptr. map_data는 비워짐
+		std::unique_ptr<SCMap> CreateSCMap(SCMapLoadingData& map_data) const;
 
 		// 로딩 결과 공통 필드(크기, 지형, 유닛, 팔레트/LUT 버퍼)를 SCMap에 채운다
 		// 실패 시 false. map_data, out_map은 비워짐.

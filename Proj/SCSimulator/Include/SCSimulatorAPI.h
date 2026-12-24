@@ -25,6 +25,19 @@ extern "C" {
 #pragma region ONCE PER LIFETIME
 	SCSIM_API bool SCSim_LoadMap(SCSim::Context* ctx, const char* map_path, bool create_map_units);
 
+	// 1.16.1 이하 형식의 리플레이(.rep)를 로드. 맵은 리플레이 안에 들어 있어 따로 로드하지 않음
+	// LoadMap과 LoadReplay는 합쳐서 컨텍스트당 한 번만 호출 가능. 실패하면 컨텍스트를 버리고 새로 만들 것
+	// 이후 SCSim_NextFrame이 기록된 명령을 재생하며, SCSim_PushAction과 상태를 바꾸는 디버그 API는 거부됨
+	// 컴퓨터 플레이어의 AI는 재현되지 않음 (OpenBW 미구현)
+	SCSIM_API bool SCSim_LoadReplay(SCSim::Context* ctx, const char* replay_path);
+
+	// 리플레이로 로드한 컨텍스트에서만 성공
+	SCSIM_API bool SCSim_GetReplayInfo(const SCSim::Context* ctx, SCSim::ReplayInfo* out);
+
+	// 리플레이 안의 맵 데이터(scenario.chk 내용). 리플레이로 로드한 컨텍스트에서만 성공
+	// 포인터와 내용은 컨텍스트 수명 동안 유효. 실패 시 false, *out_data = nullptr, *out_size = 0
+	SCSIM_API bool SCSim_GetReplayMapData(const SCSim::Context* ctx, const uint8_t** out_data, uint32_t* out_size);
+
 	// Sprite 타입 별로 sprites.dat 전체(sprite_type id = 인덱스)를 컨텍스트 소유 버퍼로, 포인터는 컨텍스트 수명 동안 유효
 	// 데이터 버퍼의 크기는 크지 않으나, 1회 로드 시 불변 -> 초기화 시 1회만 호출
 	// 성공 시 개수를 반환, 실패 시 -1
@@ -32,6 +45,7 @@ extern "C" {
 #pragma endregion ONCE PER LIFETIME
 
 	// 쌓인 명령을 적용(플레이어 0→7, 플레이어 안에서는 접수 순서)한 뒤 1틱 진행
+	// 리플레이: 기록된 명령을 파일 순서대로 적용한 뒤 1틱 진행. 끝 프레임에서 호출하면 실패(컨텍스트는 계속 조회 가능)
 	SCSIM_API bool SCSim_NextFrame(SCSim::Context* ctx);
 	SCSIM_API int32_t SCSim_GetCurrentFrame(const SCSim::Context* ctx);
 
@@ -40,7 +54,7 @@ extern "C" {
 	// 액션 하나를 owner(0~7)의 큐에 넣음. 액션은 SCSim::Make~ 함수로 만듦 (SCSimulatorActions.h)
 	// 즉시 적용하지 않고, 다음 SCSim_NextFrame이 틱을 진행하기 직전에 접수 순서대로 적용
 	// 반환 true = 큐에 접수됨 (실제로 적용됐다는 뜻이 아님)
-	// 반환 false = 접수되지 않음: 무효 액션(size 0), 허용되지 않은 액션, 형식·값·맵 범위 오류
+	// 반환 false = 접수되지 않음: 무효 액션(size 0), 허용되지 않은 액션, 형식·값·맵 범위 오류, 리플레이 재생 중
 	// 적용 시점에 시뮬레이션이 거부한 명령은 알림 없이 버려짐
 	// 명령 대상은 적용 시점에 선택된 유닛 — 앞서 접수한 Select가 먼저 적용됨
 	// 적용 시점에 대상 유닛이 사라졌으면 대상 없는 명령으로 진행 (OpenBW와 동일)

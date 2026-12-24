@@ -25,6 +25,7 @@ namespace sc
     class SCHpBarObj;
 
     class SCMapRenderer;
+    struct SCMap;
 
     class CameraMoveScript;
 
@@ -78,6 +79,7 @@ namespace sc
         virtual void OnShutdown() override;
 
 		bool LoadMap(const std::filesystem::path& map_path, bool create_map_units);
+        bool LoadReplay(const std::filesystem::path& replay_path);
 
         SCSim::Context* GetSCSimContext() const { return sc_sim_ctx_; }
     
@@ -92,6 +94,11 @@ namespace sc
         void SyncSprites();
         void SyncMegatileStates();
 
+        // LoadMap / LoadReplay 공통 마무리: 시뮬레이터 로드가 끝난 뒤 호출. 실패 시 false
+        bool SetupLoadedMap(std::unique_ptr<SCMap> sc_map);
+
+        bool IsReplayFinished() const;
+
         void UpdatePlayerInput();	// OnFrameStart 끝(싱크 이후)에서 호출
 
         // ID → 슬롯 디코딩 + 생존 확인(id·serial). 무효·사망·세대 불일치면 nullptr
@@ -102,6 +109,9 @@ namespace sc
         float acc_delta_time_ = {}; // for SCSimContext update
 
         bool is_map_loaded_ = {};
+        // 리플레이 재생 중에는 선택·명령 입력을 받지 않음 (SCSim이 거부함)
+        bool is_replay_ = {};
+        int32_t replay_end_frame_ = 0;
 
         SCSelectionSystem selection_system_;
         SCCommandSystem command_system_;

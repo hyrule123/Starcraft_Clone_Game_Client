@@ -169,8 +169,23 @@ namespace SCSim
 		int32_t minerals;		// state::current_minerals
 		int32_t gas;			// state::current_gas
 		int32_t alliances[static_cast<size_t>(Player::kCount)];	// st.alliances[이 플레이어][상대] 원본 (AllianceState 값). 방향성 있음 — [a][b] != [b][a] 가능
+		int32_t controller;		// player_t::controller 원본 (PlayerController 값). 게임 중 바뀔 수 있음(퇴장 등)
 	};
 	static_assert(std::is_trivially_copyable_v<PlayerData>&& std::is_standard_layout_v<PlayerData>);
+
+	// player_t::controller 값 중 Content가 쓰는 것만 정의
+	enum class PlayerController : int32_t
+	{
+		Computer = 1,
+		Occupied = 2,	// 사람. 리플레이에서는 관전자 슬롯도 이 값일 수 있음
+	};
+
+	struct ReplayInfo
+	{
+		int32_t end_frame;		// SCSim_GetCurrentFrame이 이 값이 되면 재생 끝
+	};
+	static_assert(std::is_trivially_copyable_v<ReplayInfo>&& std::is_standard_layout_v<ReplayInfo>);
+
 	// st.alliances 값 (OpenBW에는 enum 없음 — 트리거 조건 14/15/16의 해석을 따름)
 	enum class AllianceState : int32_t
 	{

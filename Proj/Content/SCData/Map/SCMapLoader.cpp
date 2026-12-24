@@ -434,9 +434,25 @@ namespace sc
 			return nullptr;
 		}
 
+		return CreateSCMap(*map_data);
+	}
+
+	std::unique_ptr<SCMap> SCMapLoader::LoadSCMapFromChk(std::span<const uint8_t> chk_bytes)
+	{
+		std::optional<SCMapLoadingData> map_data = ParseMapLoadingData(std::vector<uint8_t>(chk_bytes.begin(), chk_bytes.end()));
+		if (false == map_data.has_value())
+		{
+			return nullptr;
+		}
+
+		return CreateSCMap(*map_data);
+	}
+
+	std::unique_ptr<SCMap> SCMapLoader::CreateSCMap(SCMapLoadingData& map_data) const
+	{
 		std::unique_ptr<SCMap> result_map = std::make_unique<SCMap>();
 
-		if (FillCommonMapFields(*map_data, *result_map) == false)
+		if (FillCommonMapFields(map_data, *result_map) == false)
 		{
 			return nullptr;
 		}
@@ -785,14 +801,21 @@ namespace sc
 			return std::nullopt;
 		}
 
-		SCMapLoadingData map_data = {};
-
+		std::vector<uint8_t> chk_bytes;
 		MPQFile map_file = mpq_archive.OpenInnerFile("staredit\\scenario.chk");
-		if (map_file.ReadAll(map_data.map_raw_bytes) == false)
+		if (map_file.ReadAll(chk_bytes) == false)
 		{
 			ERR_MSG("Failed to read scenario.chk file.");
 			return std::nullopt;
 		}
+
+		return ParseMapLoadingData(std::move(chk_bytes));
+	}
+
+	std::optional<SCMapLoadingData> SCMapLoader::ParseMapLoadingData(std::vector<uint8_t> chk_bytes)
+	{
+		SCMapLoadingData map_data = {};
+		map_data.map_raw_bytes = std::move(chk_bytes);
 
 		map_data.map_data_table = ParseMapData(map_data.map_raw_bytes);
 
