@@ -186,7 +186,7 @@ namespace sc
 		sc_sim_ctx_ = SCSim_Create(mpq_dir.string().c_str());
 		CHECK_F(sc_sim_ctx_ != nullptr, "Failed to create SCSimContext: {}", SCSim_GetLastError());
 
-#define TEST_REPLAY 1
+#define TEST_REPLAY 0
 
 #if TEST_REPLAY
 		std::filesystem::path replay_path = res_dir / "SCReplay" / "By.Flash VS Hoejja[S.G].rep";
@@ -414,12 +414,13 @@ namespace sc
 
 		SetMainRenderTarget(sc_color_rtg);
 		SetMainViewClearSettings(color_rtg_clear_setting);
-		SetRenderPassOrder({ kSCOpaquePassID, sc::kSCEffectPassID, kScBlitPass, render_pass::ID::Present });
+		SetRenderPassOrder({ kSCOpaquePassID, sc::kSCEffectPassID, kScBlitPass, render_pass::ID::UI, render_pass::ID::Present });
 
 		// ===== Per Frame Binding =====
 		render_manager.GetPerFrameBindingTable().AddConstantBuffer(ShaderStage::Vertex | ShaderStage::Pixel, REG_B_SC_COMMON_INFO, sc_common_info_buffer_);
 
 		// TODO: 마우스 커서 Clip 켜기
+		
 	}
 
 	void MainGameScene::OnFrameStart()
