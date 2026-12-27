@@ -44,6 +44,8 @@ namespace sc
 		// 체력 바 공용 Material (텍스처 없음 → 모든 바가 공유, 인스턴싱으로 한 번에 그림)
 		std::shared_ptr<engine::Material> GetHpBarMaterial() const { return hp_bar_material_; }
 
+		const MPQFileSystem& GetMPQFileSystem() const { return mpq_file_system_; }
+
 	private:
 		void CreateCommonPaletteBuffer(const MPQFileSystem& mpq_fs);
 		void CreateDepthStencilStates();

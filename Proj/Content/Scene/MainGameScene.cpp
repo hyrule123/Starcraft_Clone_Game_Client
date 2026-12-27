@@ -186,6 +186,10 @@ namespace sc
 		sc_sim_ctx_ = SCSim_Create(mpq_dir.string().c_str());
 		CHECK_F(sc_sim_ctx_ != nullptr, "Failed to create SCSimContext: {}", SCSim_GetLastError());
 
+		// ===== HUD =====
+		const bool hud_result = hud_system_.Init(SCResourceManager::GetInst().GetMPQFileSystem());
+		CHECK_F(hud_result, "Failed to initialize SCHudSystem");
+
 #define TEST_REPLAY 0
 
 #if TEST_REPLAY
@@ -494,6 +498,8 @@ namespace sc
 		SyncMegatileStates();
 
 		UpdatePlayerInput();
+
+		hud_system_.Draw();
 	}
 	void MainGameScene::OnShutdown()
 	{

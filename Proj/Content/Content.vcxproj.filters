@@ -132,6 +132,9 @@
     <ClInclude Include="Script\MiscTestScript.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SCData\SCHudSystem.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -233,6 +236,9 @@
     <ClCompile Include="Script\MiscTestScript.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SCData\SCHudSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Content.rc">
@@ -259,6 +265,7 @@
     <FxCompile Include="HLSL\SCImage\SCImageDistortionSync_PS.hlsl" />
     <FxCompile Include="HLSL\SCImage\SCHpBar_VS.hlsl" />
     <FxCompile Include="HLSL\SCImage\SCHpBar_PS.hlsl" />
+    <FxCompile Include="HLSL\SCUI_PS.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <None Include="HLSL\SCMap\SCMapRender.hlsli" />

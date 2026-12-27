@@ -6,6 +6,7 @@
 
 #include <Content/SCData/SCSelectionSystem.h>
 #include <Content/SCData/SCCommandSystem.h>
+#include <Content/SCData/SCHudSystem.h>
 
 #include <SCSimulator/Include/SCSimulatorTypes.h>
 
@@ -150,5 +151,8 @@ namespace sc
 
         // Camera
 		engine::weak_handle_ptr<CameraMoveScript> camera_move_script_ = {};
+
+        // UI(HUD)
+        SCHudSystem hud_system_ = {};
     };
 }
