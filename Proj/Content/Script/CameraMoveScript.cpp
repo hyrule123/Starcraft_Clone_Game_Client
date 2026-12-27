@@ -78,27 +78,32 @@ namespace sc
 		}
 	}
 
-	int2 CameraMoveScript::ScreenToSc(int2 mouse_pos) const
+	int2 CameraMoveScript::WindowToScreen(int2 window_pos)
 	{
-		const uint32_t screen_w = engine::EngineMain::GetInst().GetScreenWidth();
-		const uint32_t screen_h = engine::EngineMain::GetInst().GetScreenHeight();
-		ASSERT(screen_w > 0 && screen_h > 0);
+		const uint32_t window_w = engine::EngineMain::GetInst().GetScreenWidth();
+		const uint32_t window_h = engine::EngineMain::GetInst().GetScreenHeight();
+		ASSERT(window_w > 0 && window_h > 0);
 
 		// 캡처 중 창 밖 좌표 → 클라이언트 영역으로 클램프 (원작은 커서가 화면 밖으로 나갈 수 없음)
-		mouse_pos.x = std::clamp(mouse_pos.x, 0, static_cast<int32_t>(screen_w) - 1);
-		mouse_pos.y = std::clamp(mouse_pos.y, 0, static_cast<int32_t>(screen_h) - 1);
+		window_pos.x = std::clamp(window_pos.x, 0, static_cast<int32_t>(window_w) - 1);
+		window_pos.y = std::clamp(window_pos.y, 0, static_cast<int32_t>(window_h) - 1);
 
-		// 화면 픽셀 → SC 픽셀 비율 (Present가 kResolution을 창 전체로 늘리는 전제, 레터박스 없음)
-		const float w_ratio = static_cast<float>(kResolutionWidth) / static_cast<float>(screen_w);
-		const float h_ratio = static_cast<float>(kResolutionHeight) / static_cast<float>(screen_h);
+		// 창 픽셀 → 원작 화면 픽셀 (Present가 kResolution을 창 전체로 늘리는 전제, 레터박스 없음)
+		// 클램프 후라 항상 0 이상이므로 정수 나눗셈이 곧 내림
+		return int2{
+			window_pos.x * static_cast<int32_t>(kResolutionWidth) / static_cast<int32_t>(window_w),
+			window_pos.y * static_cast<int32_t>(kResolutionHeight) / static_cast<int32_t>(window_h)
+		};
+	}
 
-		// SC 좌표계와 screen 좌표계(lt-rb)는 방향이 같음. 픽셀 인덱스이므로 내림
-		// 캡처 중에는 창 밖(음수 포함) 좌표가 올 수 있으므로 정수 나눗셈 대신 floor 사용
+	int2 CameraMoveScript::ScreenToSc(int2 screen_pos) const
+	{
+		// SC 좌표계와 screen 좌표계(lt-rb)는 방향이 같음
 		const float2 top_left = GetViewTopLeft();
-		int32_t sc_x = static_cast<int32_t>(std::floor(top_left.x + (static_cast<float>(mouse_pos.x) * w_ratio)));
-		int32_t sc_y = static_cast<int32_t>(std::floor(top_left.y + (static_cast<float>(mouse_pos.y) * h_ratio)));
+		int32_t sc_x = static_cast<int32_t>(std::floor(top_left.x)) + screen_pos.x;
+		int32_t sc_y = static_cast<int32_t>(std::floor(top_left.y)) + screen_pos.y;
 
-		// 맵 범위로 클램프 (창 밖 좌표, 뷰보다 작은 맵의 바깥 영역). 범위 미설정 시 그대로
+		// 맵 범위로 클램프 (뷰보다 작은 맵의 바깥 영역). 범위 미설정 시 그대로
 		if (sc_clamp_bounds_.IsValid())
 		{
 			sc_x = std::clamp(sc_x, static_cast<int32_t>(sc_clamp_bounds_.min.x), static_cast<int32_t>(sc_clamp_bounds_.max.x) - 1);
@@ -132,14 +137,18 @@ namespace sc
 			sc_cam_pos_.x = std::clamp(sc_cam_pos_.x, l, r);
 		}
 
-		if (bounds_size.y < view_size_.y)
+		// 세로는 콘솔에 가려지지 않는 높이만 맵 안에 있으면 됨
+		// 카메라 중심은 화면 전체(480) 기준이므로, 맵 끝까지의 거리는 전체 높이의 절반이 아님
+		constexpr float kCameraViewH = static_cast<float>(kCameraViewHeight);
+		const float half_view_h = view_size_.y * 0.5f;
+		if (bounds_size.y < kCameraViewH)
 		{
-			sc_cam_pos_.y = sc_clamp_bounds_.min.y + (bounds_size.y * 0.5f);
+			sc_cam_pos_.y = sc_clamp_bounds_.min.y + half_view_h - ((kCameraViewH - bounds_size.y) * 0.5f);
 		}
 		else
 		{
-			const float t = sc_clamp_bounds_.min.y + (view_size_.y * 0.5f);
-			const float b = sc_clamp_bounds_.max.y - (view_size_.y * 0.5f);
+			const float t = sc_clamp_bounds_.min.y + half_view_h;
+			const float b = sc_clamp_bounds_.max.y - kCameraViewH + half_view_h;
 			sc_cam_pos_.y = std::clamp(sc_cam_pos_.y, t, b);
 		}
 	}

@@ -26,6 +26,13 @@ namespace sc
 		return (sc_degree_per_sec / kDegree) * engine::kTwoPi * kFrameTime;
 	}
 
+	// 원작 확인: 드래그 중 마우스 y가 399에서 멈춤
+	constexpr uint32_t kGameViewHeight = 400;
+
+	// 카메라를 맨 아래로 내렸을 때 맵의 끝이 오는 화면 높이 (콘솔 가운데의 가장 낮은 틈 바로 아래)
+	// 원작 확인: 맵의 마지막 줄이 화면 y 375에 옴
+	constexpr uint32_t kCameraViewHeight = 376;
+
 	constexpr ::engine::render_pass::ID kSCOpaquePassID = ::engine::render_pass::ID::Custom0;
 	constexpr ::engine::render_pass::ID kSCEffectPassID = ::engine::render_pass::ID::Custom1;
 	constexpr ::engine::render_pass::ID kScBlitPass = ::engine::render_pass::ID::Custom2;

@@ -32,8 +32,11 @@ namespace sc
             ClampCameraPosition();
         }
 
-        int2 ScreenToSc(int2 mouse_pos) const;
+        // 창 픽셀 → 원작 화면 좌표(640x480). 창 밖 좌표는 가장자리로 맞춤
+        static int2 WindowToScreen(int2 window_pos);
 
+        // 원작 화면 좌표(640x480) → 맵 좌표. 창 픽셀은 WindowToScreen을 먼저 거칠 것
+        int2 ScreenToSc(int2 screen_pos) const;
         void SetMoveLocked(bool locked) { is_move_locked_ = locked; }
 
     private:

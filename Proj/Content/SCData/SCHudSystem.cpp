@@ -35,7 +35,12 @@ namespace sc
 		}
 
 		// TODO: 로컬 플레이어 종족에 맞는 콘솔 선택 (tconsole / zconsole / pconsole). PlayerData에 종족 추가 후
-		console_texture_ = LoadIndexTexture(mpq_fs, L"game\\tconsole.pcx");
+		if (!LoadPcx(mpq_fs, L"game\\tconsole.pcx", console_pcx_))
+		{
+			return false;
+		}
+
+		console_texture_ = CreateIndexTexture(console_pcx_);
 		if (console_texture_ == nullptr)
 		{
 			return false;
@@ -67,23 +72,42 @@ namespace sc
 		ui_pass.Push(console, console_texture_, palette_ps_);
 	}
 
-	std::shared_ptr<engine::Texture2D> SCHudSystem::LoadIndexTexture(const MPQFileSystem& mpq_fs, const std::filesystem::path& pcx_path) const
+	bool SCHudSystem::IsOverUI(int2 screen_pos) const
 	{
-		using namespace engine;
+		const int32_t width = static_cast<int32_t>(console_pcx_.width());
+		const int32_t height = static_cast<int32_t>(console_pcx_.height());
 
+		// 창 밖일 경우 early return
+		if (screen_pos.x < 0 || width <= screen_pos.x || screen_pos.y < 0 || height <= screen_pos.y)
+		{
+			return false;
+		}
+
+		// SCUI_PS의 discard 조건과 동일: 인덱스 0 = 투명
+		const size_t pixel_idx = static_cast<size_t>(screen_pos.y) * static_cast<size_t>(width) + static_cast<size_t>(screen_pos.x);
+		return console_pcx_.pixels()[pixel_idx] != 0;
+	}
+
+	bool SCHudSystem::LoadPcx(const MPQFileSystem& mpq_fs, const std::filesystem::path& pcx_path, PcxFile& out_pcx) const
+	{
 		const auto file = mpq_fs.ReadFile(pcx_path);
 		if (!file.has_value())
 		{
 			ERR_MSG("SCHudSystem: 파일을 읽지 못함 [{}]", pcx_path.string());
-			return nullptr;
+			return false;
 		}
 
-		PcxFile pcx;
-		if (!pcx.Load(*file))
+		if (!out_pcx.Load(*file))
 		{
 			ERR_MSG("SCHudSystem: PCX 디코딩 실패 [{}]", pcx_path.string());
-			return nullptr;
+			return false;
 		}
+		return true;
+	}
+
+	std::shared_ptr<engine::Texture2D> SCHudSystem::CreateIndexTexture(const PcxFile& pcx) const
+	{
+		using namespace engine;
 
 		D3D11_TEXTURE2D_DESC desc = {};
 		desc.Width = pcx.width();
@@ -102,7 +126,7 @@ namespace sc
 		std::shared_ptr<Texture2D> texture = EntityManager::CreateEntity<Texture2D>();
 		if (!texture->CreateTexture2D(&desc, &init_data))
 		{
-			ERR_MSG("SCHudSystem: 텍스처 생성 실패 [{}]", pcx_path.string());
+			ERR_MSG("SCHudSystem: 인덱스 텍스처 생성 실패 ({}x{})", pcx.width(), pcx.height());
 			return nullptr;
 		}
 		return texture;

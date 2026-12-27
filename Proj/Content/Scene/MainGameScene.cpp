@@ -1037,16 +1037,38 @@ namespace sc
 
 		PlayerInputFrame input_frame = {};
 
-		const engine::int32_2 mouse_pos = engine::InputManager::GetInst().GetMousePos();
-		input_frame.mouse_sc = cam_script->ScreenToSc(mouse_pos);
-		
-		const bool picked = SCSim_PickUnitAt(sc_sim_ctx_, local_player_,
-			input_frame.mouse_sc.x, input_frame.mouse_sc.y, &input_frame.hover_unit_id);
-		CHECK_F(picked, "SCSim_PickUnitAt failed: {}", SCSim_GetLastError());
+		int2 mouse_screen = CameraMoveScript::WindowToScreen(engine::InputManager::GetInst().GetMousePos());
+		const bool is_over_ui = hud_system_.IsOverUI(mouse_screen);
 
-		input_frame.left_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseLeft);
+#ifndef NDEBUG
+		static bool s_over_ui = false;
+		if (s_over_ui != is_over_ui)
+		{
+			LOG("Mouse over HUD: {}", is_over_ui);
+		}
+		s_over_ui = is_over_ui;
+#endif //NDEBUG
+
+		// 원작: 드래그 중에는 마우스가 게임 영역 아래로 내려가지 않음
+		if (selection_system_.IsDragging())
+		{
+			mouse_screen.y = std::min(mouse_screen.y, static_cast<int32_t>(kGameViewHeight) - 1);
+		}
+		input_frame.mouse_sc = cam_script->ScreenToSc(mouse_screen);
+
+		// UI 위에서는 뒤의 유닛을 잡지 않고, 새로 누르는 입력도 게임에 전달하지 않음
+		if (!is_over_ui)
+		{
+			const bool picked = SCSim_PickUnitAt(sc_sim_ctx_, local_player_,
+				input_frame.mouse_sc.x, input_frame.mouse_sc.y, &input_frame.hover_unit_id);
+			CHECK_F(picked, "SCSim_PickUnitAt failed: {}", SCSim_GetLastError());
+
+			input_frame.left_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseLeft);
+			input_frame.right_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseRight);
+		}
+
+		// 떼는 입력은 항상 전달. 게임에서 시작한 드래그를 UI 위에서 놓아도 끝나야 함
 		input_frame.left_up = engine::InputManager::GetInst().GetKeyUp(engine::KeyCode::kMouseLeft);
-		input_frame.right_down = engine::InputManager::GetInst().GetKeyDown(engine::KeyCode::kMouseRight);
 		input_frame.shift = engine::InputManager::GetInst().GetKey(engine::KeyCode::kShift);
 
 		selection_system_.Update(input_frame);
