@@ -103,13 +103,7 @@ namespace sc
 		int32_t sc_x = static_cast<int32_t>(std::floor(top_left.x)) + screen_pos.x;
 		int32_t sc_y = static_cast<int32_t>(std::floor(top_left.y)) + screen_pos.y;
 
-		// 맵 범위로 클램프 (뷰보다 작은 맵의 바깥 영역). 범위 미설정 시 그대로
-		if (sc_clamp_bounds_.IsValid())
-		{
-			sc_x = std::clamp(sc_x, static_cast<int32_t>(sc_clamp_bounds_.min.x), static_cast<int32_t>(sc_clamp_bounds_.max.x) - 1);
-			sc_y = std::clamp(sc_y, static_cast<int32_t>(sc_clamp_bounds_.min.y), static_cast<int32_t>(sc_clamp_bounds_.max.y) - 1);
-		}
-
+		// 맵 범위로 제한하지 않음: 원작은 맵이 끝난 곳에서도 드래그가 화면 기준 한계(kGameViewHeight)까지 내려감(맵 범위를 벗어나서까지 드래그 가능)
 		return int2{ sc_x, sc_y };
 	}
 
