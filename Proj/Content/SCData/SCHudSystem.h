@@ -4,7 +4,11 @@
 #include <Engine/Core/Math.h>
 
 #include <Content/SCData/Format/PcxFile.h>
+#include <Content/SCData/Format/GrpFile.h>
 
+#include <Content/SCData/SCFont.h>
+
+#include <vector>
 #include <filesystem>
 #include <memory>
 
@@ -12,6 +16,12 @@ namespace engine
 {
 	class PixelShader;
 	class Texture2D;
+	class UIPass;
+}
+
+namespace SCSim
+{
+	struct PlayerData;
 }
 
 namespace sc
@@ -33,17 +43,28 @@ namespace sc
 
 		// UIPass에 사각형 제출. 목록이 매 프레임 비워지므로 매 프레임 호출할 것
 		// WPE를 조회하므로 맵이 로드된 뒤에만 호출
-		void Draw() const;
+		void Draw(const SCSim::PlayerData& local_player) const;
 
 	private:
 		[[nodiscard]] bool LoadPcx(const MPQFileSystem& mpq_fs, const std::filesystem::path& pcx_path, PcxFile& out_pcx) const;
 
-		// PCX → WPE 인덱스 텍스처(R8_UINT). 실패 시 nullptr
-		std::shared_ptr<engine::Texture2D> CreateIndexTexture(const PcxFile& pcx) const;
+		// game\icons.grp의 모든 프레임을 가로로 이어 붙인 텍스처 생성
+		[[nodiscard]] bool LoadIcons(const MPQFileSystem& mpq_fs);
+
+		void DrawConsole(engine::UIPass& ui_pass) const;
+		void DrawResources(engine::UIPass& ui_pass, const SCSim::PlayerData& local_player) const;
+		void DrawIcon(engine::UIPass& ui_pass, uint32_t frame, int2 pos) const;
 
 		std::shared_ptr<engine::PixelShader> palette_ps_ = {};
 		std::shared_ptr<engine::Texture2D> console_texture_ = {};
 
 		PcxFile console_pcx_ = {};		// 마우스 판정용. console_texture_와 같은 이미지
+
+		// 자원·인구수 아이콘. i번 프레임의 캔버스는 x = i * icon_canvas_width_에서 시작
+		std::shared_ptr<engine::Texture2D> icon_texture_ = {};
+		std::vector<GrpFrameInfo> icon_frames_ = {};
+		uint32_t icon_canvas_width_ = 0;
+
+		SCFont font10_ = {};
 	};
 }

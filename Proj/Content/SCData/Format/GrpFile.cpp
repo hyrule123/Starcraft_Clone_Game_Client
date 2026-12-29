@@ -33,7 +33,7 @@ namespace sc
         }
     }
 
-    bool GrpFile::Load(std::vector<uint8_t> bytes)
+    bool GrpFile::Load(std::vector<uint8_t> bytes, GrpFormat format)
     {
         if (bytes.size() < kHeaderSize)
         {
@@ -83,6 +83,18 @@ namespace sc
                 continue;  // 빈 프레임은 데이터 검증 불필요
             }
 
+
+            if (format == GrpFormat::Raw)
+            {
+                const size_t frame_end = static_cast<size_t>(info.data_offset) + static_cast<size_t>(info.width) * info.height;
+                if (frame_end > bytes.size())
+                {
+                    ERR_MSG("GRP: {}번 프레임의 비압축 데이터가 범위 밖", i);
+                    return false;
+                }
+                continue;  // 행 오프셋 테이블 없음
+            }
+
             // 행 오프셋 테이블: height개의 uint16_t, data_offset 기준 상대값
             const size_t row_table_end = static_cast<size_t>(info.data_offset) + static_cast<size_t>(info.height) * 2;
             if (row_table_end > bytes.size())
@@ -106,6 +118,7 @@ namespace sc
         frames_ = std::move(frames);
         width_ = canvas_width;
         height_ = canvas_height;
+        format_ = format;
         return true;
     }
 
@@ -125,6 +138,30 @@ namespace sc
         const GrpFrameInfo& info = frames_[frame_index];
         const uint8_t* const data_begin = bytes_.data();
         const uint8_t* const data_end = data_begin + bytes_.size();
+
+
+        if (format_ == GrpFormat::Raw)
+        {
+            const uint8_t* src = data_begin + info.data_offset;  // Load에서 범위 검증됨
+            for (uint32_t row = 0; row < info.height; ++row)
+            {
+                uint8_t* out = dest
+                    + static_cast<size_t>(info.offset_y + row) * dest_pitch
+                    + static_cast<size_t>(info.offset_x) * kBytesPerPixel;
+
+                for (uint32_t x = 0; x < info.width; ++x)
+                {
+                    // 비압축 형식에는 투명 표시가 따로 없으므로 0번 인덱스를 투명으로 취급
+                    if (*src != 0)
+                    {
+                        WritePixel(out, *src);
+                    }
+                    ++src;
+                    out += kBytesPerPixel;
+                }
+            }
+            return true;
+        }
 
         for (uint32_t row = 0; row < info.height; ++row)
         {

@@ -23,7 +23,7 @@ namespace sc
         using namespace engine;
 
         GrpFile grp;
-        if (!grp.Load(std::move(grp_bytes)))
+        if (!grp.Load(std::move(grp_bytes), GrpFormat::Rle))
         {
             return {};
         }

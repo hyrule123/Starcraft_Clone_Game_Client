@@ -499,7 +499,7 @@ namespace sc
 
 		UpdatePlayerInput();
 
-		hud_system_.Draw();
+		hud_system_.Draw(player_data_[static_cast<size_t>(local_player_)]);
 	}
 	void MainGameScene::OnShutdown()
 	{

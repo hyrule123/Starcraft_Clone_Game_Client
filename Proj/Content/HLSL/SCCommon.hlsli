@@ -45,6 +45,8 @@ HLSL_CONSTEXPR uint kPaletteTSelectOffset = kPaletteTUnitOffset + kPaletteTUnitC
 HLSL_CONSTEXPR uint kPaletteTSelectCount = 24;
 HLSL_CONSTEXPR uint kPaletteTHpBarOffset = kPaletteTSelectOffset + kPaletteTSelectCount; // 152, thpbar.pcx 19
 HLSL_CONSTEXPR uint kPaletteTHpBarCount = 19;
-HLSL_CONSTEXPR uint kPaletteTotalCount = kPaletteTHpBarOffset + kPaletteTHpBarCount; // 171
+HLSL_CONSTEXPR uint kPaletteTFontGamOffset = kPaletteTHpBarOffset + kPaletteTHpBarCount; // 171, tfontgam.pcx 24색 × 8
+HLSL_CONSTEXPR uint kPaletteTFontGamCount = 192;
+HLSL_CONSTEXPR uint kPaletteTotalCount = kPaletteTFontGamOffset + kPaletteTFontGamCount; // 363
 
 #endif//SC_COMMON_HLSLI

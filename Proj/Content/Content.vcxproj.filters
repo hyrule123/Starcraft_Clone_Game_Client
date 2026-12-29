@@ -135,6 +135,15 @@
     <ClInclude Include="SCData\SCHudSystem.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SCData\SCFont.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SCData\SCIndexTexture.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SCData\Format\FntFile.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -239,6 +248,15 @@
     <ClCompile Include="SCData\SCHudSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SCData\SCFont.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SCData\SCIndexTexture.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SCData\Format\FntFile.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Content.rc">
@@ -266,6 +284,7 @@
     <FxCompile Include="HLSL\SCImage\SCHpBar_VS.hlsl" />
     <FxCompile Include="HLSL\SCImage\SCHpBar_PS.hlsl" />
     <FxCompile Include="HLSL\SCUI_PS.hlsl" />
+    <FxCompile Include="HLSL\SCUIText_PS.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <None Include="HLSL\SCMap\SCMapRender.hlsli" />

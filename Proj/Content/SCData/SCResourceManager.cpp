@@ -24,10 +24,10 @@
 #include <Content/SCData/Format/PcxFile.h>
 #include <Content/SCData/Image/SCImageLibrary.h>
 
-#include <algorithm>
-
 #include <Content/HLSL/SCImage/SCImageCommon.hlsli>
 #include <Content/HLSL/SCImage/SCHpBar.hlsli>
+
+#include <algorithm>
 
 namespace
 {
@@ -79,7 +79,7 @@ namespace sc
 
 		std::array<uint8_t, kPaletteTotalCount> palettes = {};
 
-		// path의 PCX(count×1)를 palettes[offset, offset + count)에 복사
+		// path의 PCX(픽셀 count개, 행 우선)를 palettes[offset, offset + count)에 복사
 		auto load_palette = [&](const wchar_t* path, uint32_t offset, uint32_t count)
 			{
 				auto file = mpq_fs.ReadFile(path);
@@ -87,7 +87,7 @@ namespace sc
 
 				PcxFile pcx;
 				CHECK(pcx.Load(*file));
-				CHECK(pcx.width() == count && pcx.height() == 1);	// 외부 데이터 → Release에서도 검사
+				CHECK(pcx.pixels().size() == count);	// 외부 데이터 → Release에서도 검사
 
 				std::copy_n(pcx.pixels().begin(), count, palettes.begin() + offset);
 			};
@@ -95,6 +95,7 @@ namespace sc
 		load_palette(L"game\\tunit.pcx", kPaletteTUnitOffset, kPaletteTUnitCount);
 		load_palette(L"game\\tselect.pcx", kPaletteTSelectOffset, kPaletteTSelectCount);
 		load_palette(L"game\\thpbar.pcx", kPaletteTHpBarOffset, kPaletteTHpBarCount);
+		load_palette(L"game\\tfontgam.pcx", kPaletteTFontGamOffset, kPaletteTFontGamCount);	// 64×3
 
 		common_palettes_buffer_ = EntityManager::CreateEntity<TypedBuffer>();
 		CHECK(common_palettes_buffer_->CreateImmutableBuffer(DXGI_FORMAT_R8_UINT, palettes));
