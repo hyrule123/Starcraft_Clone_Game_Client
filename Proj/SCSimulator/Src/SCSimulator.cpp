@@ -1485,6 +1485,12 @@ extern "C" {
             ctx->player_buffer[i].minerals = st.current_minerals[i];
             ctx->player_buffer[i].gas = st.current_gas[i];
             ctx->player_buffer[i].controller = players[i].controller;
+            ctx->player_buffer[i].race = static_cast<int32_t>(players[i].race);
+            for (size_t race = 0; race < st.supply_used[i].size(); ++race)
+            {
+                ctx->player_buffer[i].supply_used[race].raw = st.supply_used[i][race].raw_value;
+                ctx->player_buffer[i].supply_available[race].raw = st.supply_available[i][race].raw_value;
+            }
             for (size_t j = 0; j < st.alliances[i].size(); ++j)
             {
                 ctx->player_buffer[i].alliances[j] = st.alliances[i][j];
@@ -1730,6 +1736,19 @@ namespace //type traits, OpenBW와 일치 검증
     static_assert(std::tuple_size_v<decltype(bwgame::state::alliances)> == static_cast<size_t>(SCSim::Player::kCount));
     static_assert(std::tuple_size_v<decltype(bwgame::state::alliances)::value_type> == std::extent_v<decltype(SCSim::PlayerData::alliances)>);
     static_assert(std::is_same_v<decltype(bwgame::state::alliances)::value_type::value_type, int32_t>);
+
+    // Race: 값과 기반 타입 일치
+    static_assert(std::is_same_v<std::underlying_type_t<bwgame::race_t>, decltype(SCSim::PlayerData::race)>);
+    static_assert(static_cast<int32_t>(bwgame::race_t::zerg) == static_cast<int32_t>(SCSim::PlayerRace::Zerg));
+    static_assert(static_cast<int32_t>(bwgame::race_t::terran) == static_cast<int32_t>(SCSim::PlayerRace::Terran));
+    static_assert(static_cast<int32_t>(bwgame::race_t::protoss) == static_cast<int32_t>(SCSim::PlayerRace::Protoss));
+    // Supply: 12 × 3, fp1 — PlayerData의 행과 크기·타입 일치
+    using SupplyArray = decltype(bwgame::state::supply_used);
+    static_assert(std::is_same_v<SupplyArray, decltype(bwgame::state::supply_available)>);
+    static_assert(std::tuple_size_v<SupplyArray> == static_cast<size_t>(SCSim::Player::kCount));
+    static_assert(std::tuple_size_v<SupplyArray::value_type> == static_cast<size_t>(SCSim::kRaceCount));
+    static_assert(std::is_same_v<SupplyArray::value_type::value_type, bwgame::fp1>);
+    static_assert(bwgame::fp1::fractional_bits == 1 && std::is_same_v<bwgame::fp1::raw_type, int32_t>);
 
     // ---- 플래그 타입 검증 ----
     // 1) 공개 enum과 OpenBW enum의 기반 타입이 같은지

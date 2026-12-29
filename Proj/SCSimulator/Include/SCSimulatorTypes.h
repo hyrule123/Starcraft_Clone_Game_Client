@@ -9,22 +9,28 @@ namespace SCSim
 {
 	struct Context;	// Forward
 
-	struct Fp8
+	// OpenBW fixed_point의 경계용 표현. raw = 실제 값 * 2^FractionalBits
+	template <int32_t FractionalBits>
+	struct Fp
 	{
+		static_assert(0 < FractionalBits && FractionalBits < 31);
+
 		int32_t raw;
 
 		constexpr int32_t Floor() const
 		{
-			return raw >> 8;
+			return raw >> FractionalBits;
 		}
 		constexpr int32_t Ceil() const
 		{
-			return (raw + 0xFF) >> 8;
+			return (raw + ((1 << FractionalBits) - 1)) >> FractionalBits;
 		}
 	};
-	static_assert(sizeof(Fp8) == sizeof(int32_t));
-	static_assert(std::is_trivially_copyable_v<Fp8>);
-	static_assert(std::is_standard_layout_v<Fp8>);
+	using Fp1 = Fp<1>;	// 0.5 단위. 인구수
+	using Fp8 = Fp<8>;	// 1/256 단위. 체력·실드·에너지
+	static_assert(sizeof(Fp1) == sizeof(int32_t) && sizeof(Fp8) == sizeof(int32_t));
+	static_assert(std::is_trivially_copyable_v<Fp1>&& std::is_standard_layout_v<Fp1>);
+	static_assert(std::is_trivially_copyable_v<Fp8>&& std::is_standard_layout_v<Fp8>);
 
 	// 경계 타입 규칙
 	// - OpenBW size_t 인덱스(슬롯 번호·프레임 번호) → uint32_t. 축소는 DLL Fill 함수에서만 일어나며,
@@ -162,6 +168,14 @@ namespace SCSim
 	};
 	static_assert(std::is_trivially_copyable_v<ImageData>&& std::is_standard_layout_v<ImageData>);
 
+	// player_t::race 값 (OpenBW race_t). 종족별 배열의 첨자로도 사용
+	enum class PlayerRace : int32_t
+	{
+		Zerg = 0,
+		Terran = 1,
+		Protoss = 2,
+	};
+	constexpr int32_t kRaceCount = 3;			// PlayerRace 개수. OpenBW supply_used / supply_available의 종족 축 크기
 
 	struct PlayerData
 	{
@@ -170,8 +184,11 @@ namespace SCSim
 		int32_t gas;			// state::current_gas
 		int32_t alliances[static_cast<size_t>(Player::kCount)];	// st.alliances[이 플레이어][상대] 원본 (AllianceState 값). 방향성 있음 — [a][b] != [b][a] 가능
 		int32_t controller;		// player_t::controller 원본 (PlayerController 값). 게임 중 바뀔 수 있음(퇴장 등)
+		int32_t race;			// player_t::race 원본. PlayerRace 밖의 값도 가능(5 = 종족 미정 등)하므로 첨자로 쓰기 전에 검사할 것
+		Fp1 supply_used[kRaceCount];		// state::supply_used[이 플레이어] 원본 (첨자 = PlayerRace)
+		Fp1 supply_available[kRaceCount];	// state::supply_available[이 플레이어] 원본 (첨자 = PlayerRace). 200 상한 미적용
 	};
-	static_assert(std::is_trivially_copyable_v<PlayerData>&& std::is_standard_layout_v<PlayerData>);
+	static_assert(std::is_trivially_copyable_v<PlayerData> && std::is_standard_layout_v<PlayerData>);
 
 	// player_t::controller 값 중 Content가 쓰는 것만 정의
 	enum class PlayerController : int32_t
