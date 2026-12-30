@@ -68,6 +68,9 @@ namespace sc
 		std::array<TileSetData, (size_t)TileSetType::kCount> tilesets_ = {};
 		std::array<TileSetDataGPU, (size_t)TileSetType::kCount> tileset_gpu_buffers_ = {};
 
+		// 미니맵용 색 번호 변환표 (타일셋별 256개). 팔레트 순환 번호를 가장 가까운 고정 번호로 바꿈
+		std::array<std::array<uint8_t, 256>, (size_t)TileSetType::kCount> minimap_color_remaps_ = {};
+
 		std::unique_ptr<SCMapBakeComputePass> sc_map_baker_ = {};
 
 		bool has_initialized_ = false;

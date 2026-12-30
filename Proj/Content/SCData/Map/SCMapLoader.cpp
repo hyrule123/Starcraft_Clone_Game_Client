@@ -11,9 +11,13 @@
 
 #include <Content/SCData/Format/MPQ/MPQArchive.h>
 #include <Content/SCData/Format/MPQ/MPQFileSystem.h>
+
 #include <Content/SCData/Map/SCMapBakeComputePass.h>
 #include <Content/SCData/Map/SCTileSetPcxLUT.h>
+
 #include <Content/SCData/Image/SCImageLibrary.h>
+
+#include <Content/SCData/SCIndexTexture.h>
 
 #include <Content/HLSL/SCMap/SCMapRender.hlsli>
 
@@ -23,6 +27,7 @@
 #include <Engine/Resource/GPU/Buffer/Texture2DArray.h>
 #include <Engine/Resource/GPU/Buffer/TypedBuffer.h>
 
+#include <format>
 
 /*
 * Creep Texture(GRP) 확인 결과: 메가타일 사이즈를 넘어가는 프레임은 없었음(넘침 걱정 필요 없음)
@@ -355,10 +360,8 @@ namespace sc
 		//   4%: 변형 타일 kCreepTileBaseCount ~ kCreepTileCount - 1 (6~12)
 		//   96%: 기본 타일 0 ~ kCreepTileBaseCount - 1 (0~5)
 		// 화면용 값이라 시뮬레이션과 무관 → 시드는 시간 기반(OpenBW와 동일하게 실행마다 무늬가 달라짐)
-		std::shared_ptr<engine::Texture2D> CreateCreepRandomMegatileTexture(uint32_t map_width_megatile, uint32_t map_height_megatile)
+		std::vector<uint8_t> GenerateCreepRandomMegatiles(uint32_t map_width_megatile, uint32_t map_height_megatile)
 		{
-			using namespace engine;
-
 			static_assert(kCreepTileCount <= kCV5MegatilesPerGroup);
 			static_assert(kCreepTileCount <= std::numeric_limits<uint8_t>::max());
 
@@ -379,32 +382,74 @@ namespace sc
 					: base(rng);
 				megatile = static_cast<uint8_t>(index);	// < kCreepTileCount (static_assert)
 			}
-
-			D3D11_TEXTURE2D_DESC desc = {};
-			desc.Width = map_width_megatile;
-			desc.Height = map_height_megatile;
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = DXGI_FORMAT_R8_UINT;
-			desc.SampleDesc.Count = 1;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-			D3D11_SUBRESOURCE_DATA initial_data = {};
-			initial_data.pSysMem = megatiles.data();
-			initial_data.SysMemPitch = map_width_megatile;	// R8: 1바이트 × width
-
-			std::shared_ptr<Texture2D> texture = EntityManager::CreateEntity<Texture2D>();
-			if (!texture->CreateTexture2D(&desc, &initial_data))
-			{
-				return nullptr;
-			}
-			return texture;
+			return megatiles;
 		}
 
 #pragma endregion CREEP
 
 
+		// 미니타일 하나를 대표하는 미니맵 색(WPE 인덱스)
+		// 원작 확인: (7, 6) 픽셀을 사용하고 좌우 반전은 무시 (OpenBW ui.h draw_minimap과 같음)
+		// cv5_idx: CV5를 1차원으로 펼친 번호 (그룹 << 4 | 그룹 내 번호)
+		// minitile_idx: 메가타일 안의 미니타일 번호 (0~15, 행 우선)
+		uint8_t GetMinimapColor(const TileSetData& tileset, uint32_t cv5_idx, uint32_t minitile_idx)
+		{
+			// 범위 밖 그룹은 맵 PS(ResolveMegatile)와 같이 0번 타일로 대체
+			if (tileset.cv5.size() <= cv5_idx / kCV5MegatilesPerGroup)
+			{
+				cv5_idx = 0;
+			}
+
+			const uint16_t megatile = tileset.cv5[cv5_idx / kCV5MegatilesPerGroup].megatiles[cv5_idx % kCV5MegatilesPerGroup];
+			if (tileset.vx4.size() <= megatile)
+			{
+				return 0;
+			}
+
+			const uint16_t vr4_idx = VX4Ref(tileset.vx4[megatile].minitiles[minitile_idx]);
+			if (tileset.vr4.size() <= vr4_idx)
+			{
+				return 0;
+			}
+			return tileset.vr4[vr4_idx].pixels[6][7];
+		}
+
+		// 미니맵용 색 번호 변환표: 팔레트 순환 번호 → RGB가 가장 가까운 고정 번호, 그 외는 자기 자신
+		// 원작 확인: 미니맵의 물 색은 이 방식으로 바뀐 색과 일치 (순환 색은 미니맵에 나오지 않음)
+		// nc_wpe: 순환 번호 자리만 표시용 색으로 채워진 팔레트(-nc.wpe). wpe와 색이 다른 번호가 곧 순환 번호
+		std::array<uint8_t, 256> CreateMinimapColorRemap(const std::vector<WPE>& wpe, const std::vector<WPE>& nc_wpe)
+		{
+			ASSERT(wpe.size() == 256 && nc_wpe.size() == 256);
+
+			auto is_static = [&](size_t i) -> bool
+				{
+					return wpe[i].r == nc_wpe[i].r && wpe[i].g == nc_wpe[i].g && wpe[i].b == nc_wpe[i].b;
+				};
+
+			std::array<uint8_t, 256> remap = {};
+			for (size_t i = 0; i < remap.size(); ++i)
+			{
+				remap[i] = static_cast<uint8_t>(i);
+				if (is_static(i)) { continue; }
+
+				int32_t nearest_dist = std::numeric_limits<int32_t>::max();
+				for (size_t j = 0; j < remap.size(); ++j)
+				{
+					if (!is_static(j)) { continue; }
+
+					const int32_t dr = static_cast<int32_t>(wpe[i].r) - wpe[j].r;
+					const int32_t dg = static_cast<int32_t>(wpe[i].g) - wpe[j].g;
+					const int32_t db = static_cast<int32_t>(wpe[i].b) - wpe[j].b;
+					const int32_t dist = dr * dr + dg * dg + db * db;
+					if (dist < nearest_dist)
+					{
+						nearest_dist = dist;
+						remap[i] = static_cast<uint8_t>(j);
+					}
+				}
+			}
+			return remap;
+		}
 	} // namespace
 
 	SCMapLoader::SCMapLoader() = default;
@@ -630,6 +675,19 @@ namespace sc
 				ERR_MSG("TileSet: LUT 초기화 실패 [{}]", tileset_name);
 				return false;
 			}
+
+			// 미니맵용 색 번호 변환표. 순환 색이 없는 타일셋(platform, install)에는 -nc.wpe가 없음 → 변환 없음
+			std::vector<WPE> nc_wpe = tileset.wpe;
+			const std::filesystem::path nc_wpe_path = tileset_dir / std::format("{}-nc.wpe", tileset_name);
+			if (mpq_file_system.HasFile(nc_wpe_path))
+			{
+				if (!mpq_file_system.ReadFile(nc_wpe_path, nc_wpe) || nc_wpe.size() != tileset.wpe.size())
+				{
+					ERR_MSG("TileSet: -nc.wpe 로드 실패 [{}]", tileset_name);
+					return false;
+				}
+			}
+			minimap_color_remaps_[tileset_idx] = CreateMinimapColorRemap(tileset.wpe, nc_wpe);
 		}
 
 		return true;
@@ -856,7 +914,9 @@ namespace sc
 	{
 		ASSERT(map_data.terrain_type < TileSetType::kCount);
 
-		out_map.creep_random_megatiles = CreateCreepRandomMegatileTexture(map_data.map_width_megatile, map_data.map_height_megatile);
+		// 게임 화면과 미니맵이 같은 크립 타일을 쓰도록 번호를 한 번만 정함
+		const std::vector<uint8_t> creep_random_megatiles = GenerateCreepRandomMegatiles(map_data.map_width_megatile, map_data.map_height_megatile);
+		out_map.creep_random_megatiles = CreateIndexTexture({ map_data.map_width_megatile, map_data.map_height_megatile }, DXGI_FORMAT_R8_UINT, 1, creep_random_megatiles);
 
 		if (out_map.creep_random_megatiles == nullptr)
 		{
@@ -878,6 +938,30 @@ namespace sc
 			ERR_MSG("Failed to create MTXM buffer.");
 			out_map = SCMap{};
 			return false;
+		}
+
+		// 미니맵: 메가타일마다 왼쪽 위 미니타일 2x2개의 색
+		const TileSetData& tileset = tilesets_[(size_t)map_data.terrain_type];
+		const std::array<uint8_t, 256>& color_remap = minimap_color_remaps_[(size_t)map_data.terrain_type];
+
+		const uint32_t color_width = map_data.map_width_megatile * kMinimapColorsPerMegatileAxis;
+		const uint32_t color_height = map_data.map_height_megatile * kMinimapColorsPerMegatileAxis;
+		out_map.minimap_terrain_colors.resize(static_cast<size_t>(color_width) * color_height);
+		out_map.minimap_creep_colors.resize(static_cast<size_t>(color_width) * color_height);
+		for (uint32_t color_y = 0; color_y < color_height; ++color_y)
+		{
+			for (uint32_t color_x = 0; color_x < color_width; ++color_x)
+			{
+				const size_t color_idx = static_cast<size_t>(color_y) * color_width + color_x;
+				const size_t mega_idx = static_cast<size_t>(color_y / kMinimapColorsPerMegatileAxis) * map_data.map_width_megatile
+					+ color_x / kMinimapColorsPerMegatileAxis;
+
+				// 메가타일은 미니타일 4x4개 (행 우선)
+				const uint32_t minitile_idx = (color_y % kMinimapColorsPerMegatileAxis) * 4 + color_x % kMinimapColorsPerMegatileAxis;
+
+				out_map.minimap_terrain_colors[color_idx] = color_remap[GetMinimapColor(tileset, map_data.mtxm[mega_idx] & kMTXMTileIdMask, minitile_idx)];
+				out_map.minimap_creep_colors[color_idx] = color_remap[GetMinimapColor(tileset, kCreepCV5Group * kCV5MegatilesPerGroup + creep_random_megatiles[mega_idx], minitile_idx)];
+			}
 		}
 
 		const TileSetDataGPU& tileset_gpu = tileset_gpu_buffers_[(size_t)map_data.terrain_type];

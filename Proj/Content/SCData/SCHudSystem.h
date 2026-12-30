@@ -7,6 +7,7 @@
 #include <Content/SCData/Format/GrpFile.h>
 
 #include <Content/SCData/SCFont.h>
+#include <Content/SCData/SCMinimap.h>
 
 #include <vector>
 #include <filesystem>
@@ -45,6 +46,8 @@ namespace sc
 		// WPE를 조회하므로 맵이 로드된 뒤에만 호출
 		void Draw(const SCSim::PlayerData& local_player) const;
 
+		SCMinimap& GetMinimap() { return minimap_; }
+
 	private:
 		[[nodiscard]] bool LoadPcx(const MPQFileSystem& mpq_fs, const std::filesystem::path& pcx_path, PcxFile& out_pcx) const;
 
@@ -65,6 +68,10 @@ namespace sc
 		std::vector<GrpFrameInfo> icon_frames_ = {};
 		uint32_t icon_canvas_width_ = 0;
 
+		// 폰트
 		SCFont font10_ = {};
+
+		// 미니맵
+		SCMinimap minimap_ = {};
 	};
 }

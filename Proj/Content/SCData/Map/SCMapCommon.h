@@ -268,6 +268,9 @@ namespace sc
 	constexpr uint32_t MTXMGroup(uint16_t v) { return (v & 0b0111'1111'1111'0000) >> 4; }
 	constexpr uint32_t MTXMTile(uint16_t v) { return  v & 0b0000'0000'0000'1111; }
 
+	// 미니맵 색을 메가타일의 한 축에서 몇 개 뽑는지. 원작이 2배로 확대할 때 2x2개를 사용
+	constexpr uint32_t kMinimapColorsPerMegatileAxis = 2;
+
 	// 최종 결과물
 	struct SCMap
 	{
@@ -296,6 +299,11 @@ namespace sc
 		// Creep
 		std::shared_ptr<engine::Texture2D> creep_random_megatiles = {};		// R8_UINT, 메가타일 크기. 타일별 Creep 바닥 번호(0 ~ kCreepTileCount - 1)
 		std::shared_ptr<engine::Texture2DArray> creep_edge = {};		// 타일셋 공유. 테두리 GRP(R8G8_UINT, 32x32 × kCreepEdgeFrameCount)
+
+		// 미니맵용 WPE 인덱스. 메가타일마다 2x2개, 맵 전체를 (가로 x 2) x (세로 x 2) 이미지처럼 행 우선으로 저장
+		// 맵 로드 후 SCMinimap으로 옮겨짐
+		std::vector<uint8_t> minimap_terrain_colors = {};
+		std::vector<uint8_t> minimap_creep_colors = {};		// 그 칸에 크립이 깔렸을 때의 색
 	};
 
 	struct SCMapLoadingData

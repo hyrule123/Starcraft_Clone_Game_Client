@@ -478,6 +478,8 @@ namespace sc
 			acc_delta_time_ -= sc::kFrameTime;
 			bool result = SCSim_NextFrame(sc_sim_ctx_);
 			CHECK_F(result, "Failed to advance simulation to the next frame: {}", SCSim_GetLastError());
+
+			is_minimap_dirty_ = true;
 		}
 
 		// Common Info Buffer Update
@@ -574,9 +576,20 @@ namespace sc
 		CHECK_F(type_count >= 0, "SCSim_GetSpriteTypes failed: {}", SCSim_GetLastError());
 		sprite_types_ = std::span(types, static_cast<size_t>(type_count));
 
+		// UnitTypeData(맵 로드 후 불변이므로 1회만 시행)
+		const SCSim::UnitTypeData* unit_types = nullptr;
+		const int32_t unit_type_count = SCSim_GetUnitTypes(sc_sim_ctx_, &unit_types);
+		CHECK_F(unit_type_count >= 0, "SCSim_GetUnitTypes failed: {}", SCSim_GetLastError());
+		unit_types_ = std::span(unit_types, static_cast<size_t>(unit_type_count));
+
 		GameObject* map_obj = AddGameObject<GameObject>();
 		SCMapRenderer* map_rdr = map_obj->AddComponent<SCMapRenderer>();
 		CHECK(map_rdr);
+
+		hud_system_.GetMinimap().SetMap({ sc_map->map_width_megatile, sc_map->map_height_megatile },
+			std::move(sc_map->minimap_terrain_colors), std::move(sc_map->minimap_creep_colors));
+		is_minimap_dirty_ = true;
+
 		map_rdr->SetSCMap(std::move(sc_map));
 		map_renderer_ = map_rdr;
 
@@ -1026,6 +1039,14 @@ namespace sc
 
 		const bool uploaded = renderer->ApplyMegatileSnapshot(megatiles, map_width_megatile, map_height_megatile);
 		CHECK_F(uploaded, "Failed to upload tile snapshot");
+
+		if (is_minimap_dirty_)
+		{
+			const size_t megatile_count = static_cast<size_t>(map_width_megatile) * map_height_megatile;
+			const bool composed = hud_system_.GetMinimap().Compose(std::span(megatiles, megatile_count));
+			CHECK_F(composed, "Failed to compose minimap");
+			is_minimap_dirty_ = false;
+		}
 	}
 	void MainGameScene::UpdatePlayerInput()
 	{

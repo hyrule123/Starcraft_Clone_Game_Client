@@ -121,6 +121,8 @@ namespace sc
         // ===== 초기화 시 1회 =====
         // 소유자: SCSim::Context, 이 클래스와 수명을 같이 하므로 에러 위험 없음
         std::span<const SCSim::SpriteTypeData> sprite_types_ = {};
+
+        std::span<const SCSim::UnitTypeData> unit_types_ = {};		// 첨자 = SCSim::UnitType
         // =======================
 #pragma endregion SNAPSHOTS
 
@@ -154,5 +156,7 @@ namespace sc
 
         // UI(HUD)
         SCHudSystem hud_system_ = {};
+
+        bool is_minimap_dirty_ = {};	// 맵 로드 직후 또는 틱이 진행됨 → 다음 싱크에서 미니맵을 다시 합성
     };
 }

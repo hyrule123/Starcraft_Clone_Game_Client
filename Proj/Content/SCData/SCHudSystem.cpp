@@ -91,6 +91,11 @@ namespace sc
 			return false;
 		}
 
+		if (!minimap_.Init())
+		{
+			return false;
+		}
+
 		return font10_.Init(ResourceManager::GetInst().GetResourceDir() / "SCFont" / "font10.fnt");
 	}
 
@@ -101,6 +106,7 @@ namespace sc
 		UIPass& ui_pass = RenderManager::GetInst().GetUIPass();
 
 		DrawConsole(ui_pass);
+		minimap_.Draw(ui_pass);
 		DrawResources(ui_pass, local_player);
 	}
 

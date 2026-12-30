@@ -222,6 +222,7 @@
     <ClInclude Include="SCData\SCFont.h" />
     <ClInclude Include="SCData\SCHudSystem.h" />
     <ClInclude Include="SCData\SCIndexTexture.h" />
+    <ClInclude Include="SCData\SCMinimap.h" />
     <ClInclude Include="Script\MiscTestScript.h" />
     <ClInclude Include="Scene\LoadingScene.h" />
     <ClInclude Include="SCData\SCCommandSystem.h" />
@@ -267,6 +268,7 @@
     <ClCompile Include="SCData\SCFont.cpp" />
     <ClCompile Include="SCData\SCHudSystem.cpp" />
     <ClCompile Include="SCData\SCIndexTexture.cpp" />
+    <ClCompile Include="SCData\SCMinimap.cpp" />
     <ClCompile Include="Script\MiscTestScript.cpp" />
     <ClCompile Include="Scene\LoadingScene.cpp" />
     <ClCompile Include="SCData\SCCommandSystem.cpp" />
@@ -380,6 +382,18 @@
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Vertex</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Vertex</ShaderType>
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="HLSL\SCMinimap_PS.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="HLSL\SCUISolid_PS.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="HLSL\SCUIText_PS.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Pixel</ShaderType>

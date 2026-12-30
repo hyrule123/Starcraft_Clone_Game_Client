@@ -144,6 +144,9 @@
     <ClInclude Include="SCData\Format\FntFile.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SCData\SCMinimap.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -257,6 +260,9 @@
     <ClCompile Include="SCData\Format\FntFile.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SCData\SCMinimap.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Content.rc">
@@ -285,6 +291,8 @@
     <FxCompile Include="HLSL\SCImage\SCHpBar_PS.hlsl" />
     <FxCompile Include="HLSL\SCUI_PS.hlsl" />
     <FxCompile Include="HLSL\SCUIText_PS.hlsl" />
+    <FxCompile Include="HLSL\SCMinimap_PS.hlsl" />
+    <FxCompile Include="HLSL\SCUISolid_PS.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <None Include="HLSL\SCMap\SCMapRender.hlsli" />

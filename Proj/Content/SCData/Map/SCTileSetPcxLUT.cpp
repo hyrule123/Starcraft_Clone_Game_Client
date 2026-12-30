@@ -106,11 +106,11 @@ namespace sc
             //ASSERT(range(PcxLUT::Dark).offset == kPcxLutDarkOffset);
         }
 
-        DEBUG_LOG("SCTileSetPcxLUT [{}]: dark {} / ofire {} / gfire {} / bfire {} / bexpl {} / trans50 {} / red {} / green {} rows, total {} bytes",
-            tileset_name,
-            ranges[0].rows, ranges[1].rows, ranges[2].rows, ranges[3].rows,
-            ranges[4].rows, ranges[5].rows, ranges[6].rows, ranges[7].rows,
-            data.size());
+        //DEBUG_LOG("SCTileSetPcxLUT [{}]: dark {} / ofire {} / gfire {} / bfire {} / bexpl {} / trans50 {} / red {} / green {} rows, total {} bytes",
+        //    tileset_name,
+        //    ranges[0].rows, ranges[1].rows, ranges[2].rows, ranges[3].rows,
+        //    ranges[4].rows, ranges[5].rows, ranges[6].rows, ranges[7].rows,
+        //    data.size());
 
         data_ = std::move(data);
         ranges_ = ranges;
