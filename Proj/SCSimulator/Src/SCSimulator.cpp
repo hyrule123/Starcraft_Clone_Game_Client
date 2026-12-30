@@ -75,6 +75,9 @@ struct SCSim::Context
 
     // SCSim_GetMegatileStates 결과 버퍼. 맵 최대 크기(kMaxMapTiles²)만큼, 실제 맵 크기만큼만 채움
     std::array<SCSim::MegatileState, static_cast<size_t>(SCSim::kMaxMapMegatiles)* static_cast<size_t>(SCSim::kMaxMapMegatiles)> megatile_states_buffer = {};
+
+    // GetUnitTypes 결과 버퍼. 유닛 타입은 game_state 소유이며 맵 로드가 끝난 뒤에는 불변
+    std::array<SCSim::UnitTypeData, SCSim::kMaxUnitTypes> unit_type_buffer = {};
 };
 
 namespace // Error
@@ -976,6 +979,42 @@ extern "C" {
         return SCSim::kMaxSpriteTypes;
     }
 
+    int32_t SCSim_GetUnitTypes(SCSim::Context* ctx, const SCSim::UnitTypeData** out)
+    {
+        if (!out)
+        {
+            SetError("SCSim_GetUnitTypes: out is null");
+            return -1;
+        }
+        *out = nullptr;
+        if (!CheckContext(ctx, "SCSim_GetUnitTypes"))
+        {
+            return -1;
+        }
+
+        // units.dat 로더(load_units_dat)의 개수는 함수 지역 상수라 static_assert 불가 → 런타임 검사
+        const auto& unit_types = ctx->sim.st().game->unit_types.vec;
+        if (unit_types.size() != ctx->unit_type_buffer.size())
+        {
+            SetError("SCSim_GetUnitTypes: unexpected unit type count " + std::to_string(unit_types.size()));
+            return -1;
+        }
+
+        // 불변 데이터의 단순 값 복사라 예외·부분 진행 상태가 없음
+        for (size_t i = 0; i < unit_types.size(); ++i)
+        {
+            const bwgame::unit_type_t& src = unit_types[i];
+            SCSim::UnitTypeData& dst = ctx->unit_type_buffer[i];
+            dst = {};
+            dst.placement_width = src.placement_size.x;
+            dst.placement_height = src.placement_size.y;
+            dst.flags = static_cast<uint32_t>(src.flags);
+        }
+
+        *out = ctx->unit_type_buffer.data();
+        return SCSim::kMaxUnitTypes;
+    }
+
     bool SCSim_NextFrame(SCSim::Context* ctx) {
         if (!CheckContext(ctx, "SCSim_NextFrame")) 
         {
@@ -1719,6 +1758,13 @@ namespace //type traits, OpenBW와 일치 검증
     // SpriteType
     static_assert(static_cast<int32_t>(bwgame::SpriteTypes::None) == SCSim::kMaxSpriteTypes);
     static_assert(std::is_same_v<std::underlying_type_t<bwgame::SpriteTypes>, decltype(SCSim::SpriteData::sprite_type)>);
+
+    // UnitType
+    static_assert(static_cast<int32_t>(bwgame::UnitTypes::None) == SCSim::kMaxUnitTypes);
+    static_assert(std::is_same_v<decltype(bwgame::unit_type_t::placement_size), bwgame::xy>);
+    static_assert(std::is_same_v<std::underlying_type_t<bwgame::unit_type_t::flags_t>, decltype(SCSim::UnitTypeData::flags)>);
+    static_assert(SCSim::UnitTypeFlags::Building == bwgame::unit_type_t::flag_building);
+    static_assert(SCSim::UnitTypeFlags::Turret == bwgame::unit_type_t::flag_turret);
 
     // Fp8
     static_assert(std::is_same_v<decltype(bwgame::unit_t::hp), bwgame::fp8>);

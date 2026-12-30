@@ -42,6 +42,11 @@ extern "C" {
 	// 데이터 버퍼의 크기는 크지 않으나, 1회 로드 시 불변 -> 초기화 시 1회만 호출
 	// 성공 시 개수를 반환, 실패 시 -1
 	SCSIM_API int32_t SCSim_GetSpriteTypes(SCSim::Context* ctx, const SCSim::SpriteTypeData** out);
+
+	// 유닛 타입별 고정 데이터(UnitType = 인덱스)를 컨텍스트 소유 버퍼로, 포인터는 컨텍스트 수명 동안 유효
+	// 맵·리플레이 로드 후 불변 -> 로드 직후 1회만 호출
+	// 성공 시 개수(kMaxUnitTypes)를 반환, 실패 시 -1이며 *out = nullptr
+	SCSIM_API int32_t SCSim_GetUnitTypes(SCSim::Context* ctx, const SCSim::UnitTypeData** out);
 #pragma endregion ONCE PER LIFETIME
 
 	// 쌓인 명령을 적용(플레이어 0→7, 플레이어 안에서는 접수 순서)한 뒤 1틱 진행

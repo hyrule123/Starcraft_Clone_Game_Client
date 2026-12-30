@@ -47,6 +47,7 @@ namespace SCSim
 	constexpr int32_t kMaxSprites = 2500;		// OpenBW sprites_container 상한
 	constexpr int32_t kMaxImages = 5000;		// OpenBW images_container 상한
 	constexpr int32_t kMaxSpriteTypes = 517;
+	constexpr int32_t kMaxUnitTypes = static_cast<int32_t>(UnitType::kCount);	// units.dat 전체 개수 (228)
 
 	constexpr uint32_t kInvalidSize = std::numeric_limits<uint32_t>::max();
 	constexpr uint32_t kInvalidSpriteIndex = std::numeric_limits<uint32_t>::max();
@@ -330,5 +331,22 @@ namespace SCSim
 	};
 	static_assert(std::is_trivially_copyable_v<MegatileState>&& std::is_standard_layout_v<MegatileState>);
 
+	// unit_type_t::flags 원본 비트 (1.16.1 units.dat 배치). 아래에 없는 비트는 계약에 포함되지 않음
+	namespace UnitTypeFlags
+	{
+		enum : uint32_t
+		{
+			None = 0,
+			Building = 0x1,
+			Turret = 0x10,		// 본체에 붙는 서브유닛 (시즈 탱크 포탑 등)
+		};
+	}
 
+	struct UnitTypeData
+	{
+		int32_t  placement_width;	// unit_type_t::placement_size (SC 픽셀)
+		int32_t  placement_height;
+		uint32_t flags;				// UnitTypeFlags (unit_type_t::flags 비트 그대로)
+	};
+	static_assert(std::is_trivially_copyable_v<UnitTypeData>&& std::is_standard_layout_v<UnitTypeData>);
 }
